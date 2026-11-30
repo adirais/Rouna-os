@@ -2942,8 +2942,9 @@ function modalPnlDl() {
     <p class="small muted" style="margin:0">Format laporan bulanan Rouna (basis kas), ditambah invoice belum lunas dan posisi net profit: kas + stok gudang & area − utang. Stok dan utang memakai posisi saat diunduh.</p>
     <div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Unduh</button></div></form>`);
 }
-/* 1 Des 2026: format laporan mengikuti "ROUNA Finance Sistem – Laporan" (Agustus), tanpa rincian pengeluaran.
-   Basis kas: pajak masa lalu, utang invoice, petty cash masuk beban operasional. Ditambah posisi net profit: kas + stok (gudang & area) − utang bahan baku. */
+/* 1 Des 2026: format laporan mengikuti laporan bulanan Rouna (Agustus), tanpa rincian pengeluaran dan tanpa catatan kaki.
+   Basis kas: pajak masa lalu, utang invoice, petty cash masuk beban operasional. Ditambah posisi net profit: kas + stok (gudang & area) - utang bahan baku.
+   PDF memakai font helvetica (WinAnsi): jangan pakai karakter di luar Latin-1 seperti − atau ×. */
 function stockValNow() {
   const v = {gudang: 0, bar: 0, kitchen: 0};
   itemsArr().forEach(i => { const st = stockOf(i.id), c = itemCost(i.id); v.gudang += Math.max(0, +st.gudang || 0) * c; if (v[i.area] != null) v[i.area] += Math.max(0, +st.area || 0) * c; });
@@ -2980,21 +2981,20 @@ function pnlReport(P) {
   if (otherUt.length) { add("Invoice Lainnya", null, "sub2"); otherUt.forEach(([k, v]) => add(catLabel(k), v, "row", "l")); }
   const utTot = Object.values(byC).reduce((s, v) => s + v, 0); add("TOTAL HUTANG", utTot, "tot", "l");
   const sv = stockValNow();
-  add("Posisi Net Profit (Kas + Stok − Utang)", null, "blue");
+  add("Posisi Net Profit (Kas + Stok - Utang)", null, "blue");
   add("Net profit (kas)", net, "rowb", "l"); add("Nilai stok gudang", sv.gudang, "row", "l"); add("Nilai stok area (bar + kitchen)", sv.area, "row", "l");
   add("Total nilai stok", sv.total, "rowb", "l"); add("Utang bahan baku belum lunas", -bbUt, "row", "l");
   if (utTot - bbUt > 1) add("Utang lain belum lunas", -(utTot - bbUt), "row", "l");
-  add("NET PROFIT + STOK − UTANG", net + sv.total - utTot, "green");
+  add("NET PROFIT + STOK - UTANG", net + sv.total - utTot, "green");
   return {R, net, beban, sv, utTot};
 }
 async function submitPnlDl(form) {
   const mo = form.mo.value, fmt = form.fmt.value, P = pnl(mo), {R} = pnlReport(P), name = `laporan-keuangan-rouna-${mo}`;
-  const notes = ["Basis kas: semua yang dibayar di bulan ini dihitung beban bulan ini (termasuk pajak masa lalu, utang invoice, petty cash).", P.payEst ? "Gaji karyawan memakai estimasi gaji bersih dari absensi; payroll final belum diisi." : "", P.saving ? "" : "Saving (sewa, PBB) belum dicatat bulan ini.", "Nilai stok = stok sistem × harga bahan terakhir saat dicetak; utang = invoice yang belum lunas saat dicetak."].filter(Boolean);
-  const fmtV = v => v == null ? "" : typeof v === "string" ? v : (v < 0 ? "−" : "") + "Rp" + Math.round(Math.abs(v)).toLocaleString("id-ID");
+  const fmtV = v => v == null ? "" : typeof v === "string" ? v : (v < 0 ? "-" : "") + "Rp" + Math.round(Math.abs(v)).toLocaleString("id-ID");
   closeModal();
   if (fmt === "xlsx") {
     if (!window.XLSX) return toast("Pembuat Excel belum termuat. Muat ulang halaman.");
-    const A = [[(S.settings.outlet || "Coffee Rouna") + " · Laporan Keuangan " + monthLabel(mo)], [], ...R.filter(r => r.t !== "gap").map(r => [r.l, typeof r.v === "number" ? Math.round(r.v) : (r.v || "")]), [], ...notes.map(n => [n])];
+    const A = [[(S.settings.outlet || "Coffee Rouna") + " · Laporan Keuangan " + monthLabel(mo)], [], ...R.filter(r => r.t !== "gap").map(r => [r.l, typeof r.v === "number" ? Math.round(r.v) : (r.v || "")])];
     const ws = XLSX.utils.aoa_to_sheet(A); ws["!cols"] = [{wch: 44}, {wch: 20}];
     for (let r = 0; r < A.length; r++) { const x = ws[XLSX.utils.encode_cell({r, c: 1})]; if (x && typeof x.v === "number") x.z = '"Rp"#,##0;-"Rp"#,##0'; }
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Laporan " + BLN[+mo.slice(5) - 1]);
@@ -3012,8 +3012,6 @@ async function submitPnlDl(form) {
       if (d.column.index === 0) d.cell.styles.halign = ["row", "rowb"].includes(r.t) ? (r.al === "l" ? "left" : "center") : (r.al === "l" && r.t === "tot" ? "left" : "center");
       if (d.column.index === 1 && ["h2", "sub2"].includes(r.t) && r.v === "Jumlah") d.cell.styles.fillColor = [224, 102, 102];
       if (["big", "green"].includes(r.t)) d.cell.styles.minCellHeight = 7; if (r.t === "gap") d.cell.styles.minCellHeight = 3; }});
-  let y = doc.lastAutoTable.finalY + 5; doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(90);
-  notes.forEach(n => { const t = doc.splitTextToSize("• " + n, 150); if (y > 287) { doc.addPage(); y = 15; } doc.text(t, (W - 150) / 2, y); y += t.length * 3.3; });
   doc.save(name + ".pdf"); toast("PDF laporan " + monthLabel(mo) + " diunduh.");
 }
 async function exportPnl() {
