@@ -3507,8 +3507,10 @@ function attDate() {
 let LAST_FILE = null;
 /* Manager, Finance, Headbar: jam kerja fleksibel (tanpa hitungan telat/pulang cepat) dan boleh absen di luar outlet (2 Nov 2026) */
 const FLEX_ROLES = ["manager", "finance", "headbar"];
-function isFlex(sid) { return FLEX_ROLES.includes(S.staff[sid]?.role); }
-const geoAllowed = () => isFlex(S.me) || !S.settings.geoRequired || !outletGeo() || geoInfo(GEO).ok === true;
+/* 30 Nov 2026: tim creative (crew yang masuk daftar creative atau punya shift CR) juga jam fleksibel: tanpa hitungan telat/pulang cepat dan tanpa potongan absen/telat di gaji. Lokasi absen tetap wajib di outlet. */
+const isCreativeId = sid => S.staff[sid]?.role === "crew" && ((S.settings.creative || []).includes(sid) || S.shifts.some(x => Object.values(x.plan || {}).some(p => p?.[sid] === "CR")));
+function isFlex(sid) { return FLEX_ROLES.includes(S.staff[sid]?.role) || isCreativeId(sid); }
+const geoAllowed = () => FLEX_ROLES.includes(S.staff[S.me]?.role) || !S.settings.geoRequired || !outletGeo() || geoInfo(GEO).ok === true;
 let TRY_LOGGED = 0;
 function logAbsenTry(reason) {
   const f = $("form[data-submit=absen]"); if (!f || Date.now() - TRY_LOGGED < 60000) return; TRY_LOGGED = Date.now();
@@ -3869,7 +3871,7 @@ function payRows(mo) {
     const pm = sal.potTelat != null && sal.potTelat !== "" ? +sal.potTelat : potMenitDefault();
     const tunj = +sal.tunjangan || 0, lr = sal.lembur != null && sal.lembur !== "" ? +sal.lembur : lemburDefault();
     const sv = saved[id] || {}, kas = +sv.kasbon || 0, bon = +sv.bonus || 0, ljAuto = sv.lemburJam == null || sv.lemburJam === "", lj = ljAuto ? lemburApproved(mo, id) : +sv.lemburJam || 0, pl = +sv.potLain || 0, ket = sv.ket || "";
-    const potA = (a.alpha + a.sakitTS + a.izinTC) * pa, potT = Math.round(a.telatHitung * pm), lemb = Math.round(lj * lr);
+    const flex = isFlex(id), potA = flex ? 0 : (a.alpha + a.sakitTS + a.izinTC) * pa, potT = flex ? 0 : Math.round(a.telatHitung * pm), lemb = Math.round(lj * lr);
     const gross = pk + tunj + lemb + bon, pot = potA + potT + kas + pl, net = gross - pot;
     return {id, ljAuto, name: s.name, role: s.role, div: sal.divisi || DIVISI[s.role] || "", via: sal.via || "", a, pk, pa, pm, tunj, lr, lj, lemb, kas, bon, pl, ket, potA, potT, gross, pot, net};
   });
@@ -3911,8 +3913,8 @@ function modalPayDetail(id) {
       ${r.tunj ? `<div class="li"><span class="grow">(+) Tunjangan tetap</span><span class="num">${rp(r.tunj)}</span></div>` : ""}
       <div class="li"><span class="grow">(+) Lembur<span class="sub small muted">${r.lj} jam × ${rp(r.lr)}</span></span><span class="num">${rp(r.lemb)}</span></div>
       <div class="li"><span class="grow">(+) Bonus / insentif</span><span class="num">${rp(r.bon)}</span></div>
-      <div class="li"><span class="grow">(−) Alpha, sakit tanpa izin & izin tidak dicover<span class="sub small muted">${a.alpha + a.sakitTS + a.izinTC} hari × ${rp(r.pa)}</span></span><span class="num">${rp(r.potA)}</span></div>
-      <div class="li"><span class="grow">(−) Keterlambatan<span class="sub small muted">(${a.telatMin} − toleransi ${a.tolBulan}) = ${a.telatHitung} menit × ${rp(r.pm)}</span></span><span class="num">${rp(r.potT)}</span></div>
+      <div class="li"><span class="grow">(−) Alpha, sakit tanpa izin & izin tidak dicover<span class="sub small muted">${isFlex(r.id) ? "Jam fleksibel: tidak dipotong" : `${a.alpha + a.sakitTS + a.izinTC} hari × ${rp(r.pa)}`}</span></span><span class="num">${rp(r.potA)}</span></div>
+      <div class="li"><span class="grow">(−) Keterlambatan<span class="sub small muted">${isFlex(r.id) ? "Jam fleksibel: tidak dipotong" : `(${a.telatMin} − toleransi ${a.tolBulan}) = ${a.telatHitung} menit × ${rp(r.pm)}`}</span></span><span class="num">${rp(r.potT)}</span></div>
       <div class="li"><span class="grow">(−) Kasbon</span><span class="num">${rp(r.kas)}</span></div>
       <div class="li"><span class="grow">(−) Potongan lain</span><span class="num">${rp(r.pl)}</span></div>
       <div class="li"><span class="grow"><b>Gaji bersih</b></span><span class="num"><b>${rp(r.net)}</b></span></div>
