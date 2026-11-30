@@ -2363,6 +2363,7 @@ async function submitRndLog(form) {
 }
 const ACT7 = {
   exDl: () => modalExDl(),
+  pnlDl: () => modalPnlDl(),
   rndNew: () => modalRnd(), rndEdit: b => modalRnd(b.dataset.id), rndLog: b => modalRndLog(b.dataset.id),
   rndOpen: b => { S.ui.rndId = b.dataset.id; window.scrollTo(0, 0); render(); },
   rndDel: b => confirmBox("Hapus proyek R&D?", "Proyek dan progressnya hilang dari daftar. Mutasi stok bahan yang sudah dipakai tetap tercatat.", "Hapus", async () => { if (await guard(() => mergeDoc("rnd/" + b.dataset.id, {void: true}))) { closeModal(); S.ui.rndId = ""; toast("Proyek dihapus."); render(); } }),
@@ -2709,7 +2710,7 @@ function viewPnl(mo) {
   ${primeCard(P)}
   ${deprCard(P)}
   ${au.length ? `<section class="panel"><h2>Temuan pemeriksaan</h2><div style="display:grid;gap:8px">${au.map(([c, t, d]) => `<div class="alert ${c}"><div class="grow"><b>${t}</b><div class="small">${d}</div></div></div>`).join("")}</div></section>` : ""}
-  <section class="panel"><div class="panel-h"><h2>Laporan laba rugi · ${monthLabel(mo)}</h2>${S.dl ? `<button class="btn sm" data-act="exportPnl">Unduh CSV</button>` : ""}</div>
+  <section class="panel"><div class="panel-h"><h2>Laporan laba rugi · ${monthLabel(mo)}</h2><button class="btn sm" data-act="pnlDl">Unduh laporan</button></div>
     <div class="tbl-wrap"><table><thead><tr><th>Pos</th><th class="r">Rupiah</th><th class="r">% pendapatan</th></tr></thead><tbody>
     <tr><td colspan="3"><span class="eyebrow">Pendapatan</span></td></tr>
     ${line("Omset", P.rev, {indent: 1, sub: esc(P.revSrc) + " · " + P.revDays + " hari"})}${line("TOTAL PENDAPATAN", P.rev, {b: 1})}
@@ -2931,6 +2932,72 @@ async function submitPay(f) {
   const mo = S.ui.finMonth, n = k => num(f[k].value), d = {month: mo, n: n("n"), pokok: n("pokok"), kasbon: n("kasbon"), potAbsen: n("potAbsen"), potTelat: n("potTelat"), note: f.note.value.trim(), by: S.me, ts: Date.now()};
   d.bersih = f.bersih.value === "" ? d.pokok - d.kasbon - d.potAbsen - d.potTelat : n("bersih");
   if (await guard(() => mergeDoc("payroll/" + mo, d, {}))) { closeModal(); toast("Total gaji tersimpan."); }
+}
+/* 1 Des 2026: unduh laporan keuangan (laba-rugi basis kas + rincian pengeluaran + nilai stok) dalam Excel atau PDF. */
+function modalPnlDl() {
+  const ms = finMonths(), cur = S.ui.finMonth || ms[0];
+  openModal(`<form data-submit="pnlDl" class="modal" role="dialog" aria-label="Unduh laporan keuangan"><div class="modal-h"><h2>Unduh laporan keuangan</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
+    <label class="f">Bulan<select name="mo">${ms.map(m => `<option value="${m}" ${m === cur ? "selected" : ""}>${monthLabel(m)}</option>`).join("")}</select></label>
+    <div class="f"><span>Format</span><div class="seg"><label class="chip" style="cursor:pointer"><input type="radio" name="fmt" value="xlsx" checked> Excel (.xlsx)</label><label class="chip" style="cursor:pointer"><input type="radio" name="fmt" value="pdf"> PDF</label></div></div>
+    <p class="small muted" style="margin:0">Isi: laba-rugi (basis kas: semua yang dibayar di bulan itu), metrik % omzet, rincian semua pengeluaran, dan nilai stok saat diunduh.</p>
+    <div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Unduh</button></div></form>`);
+}
+function pnlLines(P) {
+  const L = [], sa = shareA(), add = (label, v, k = "row") => L.push({label, v, k});
+  add("PENDAPATAN", null, "head"); add("Omset (" + P.revSrc + ", " + P.revDays + " hari)", P.rev); add("TOTAL PENDAPATAN", P.rev, "total");
+  P.groups.filter(g => g.g !== "Non-Beban").forEach(g => { add(g.g.toUpperCase(), null, "head"); g.rows.forEach(([c, v]) => add(catLabel(c), v)); add("Total " + g.g, g.total, "total"); });
+  add("TOTAL BEBAN OPERASIONAL", P.beban, "total");
+  add("LABA RUGI", null, "head"); add("Laba bersih (sebelum saving)", P.laba, "total"); add("Saving (sewa, kulkas, PBB)", -P.saving);
+  add("NET PROFIT NYATA", P.net, "total"); add(`Bagi hasil ${Math.round(sa * 100)}%`, P.net * sa); add(`Bagi hasil ${Math.round((1 - sa) * 100)}%`, P.net * (1 - sa));
+  add("INFORMASI", null, "head"); add("Total pengeluaran buku (termasuk saving, tanpa gaji bersih payroll)", P.book);
+  return L;
+}
+function stockValNow() {
+  const v = {gudang: 0, bar: 0, kitchen: 0};
+  itemsArr().forEach(i => { const st = stockOf(i.id), c = itemCost(i.id); v.gudang += Math.max(0, +st.gudang || 0) * c; if (v[i.area] != null) v[i.area] += Math.max(0, +st.area || 0) * c; });
+  return {...v, total: v.gudang + v.bar + v.kitchen};
+}
+async function submitPnlDl(form) {
+  const mo = form.mo.value, fmt = form.fmt.value, P = pnl(mo), L = pnlLines(P), ex = [...P.ex].sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.ts || 0) - (b.ts || 0)), sv = stockValNow();
+  const pc = v => P.rev ? (v / P.rev * 100).toFixed(1).replace(".", ",") + "%" : "-", name = `laporan-keuangan-rouna-${mo}`;
+  const notes = [P.payEst ? "Gaji bersih memakai estimasi dari absensi (payroll final belum diisi)." : "", P.saving ? "" : "Saving (sewa, PBB) belum dicatat bulan ini.", "Basis kas: semua yang dibayar di bulan ini dihitung beban bulan ini, termasuk pajak masa lalu, utang invoice, dan petty cash."].filter(Boolean);
+  closeModal();
+  if (fmt === "xlsx") {
+    if (!window.XLSX) return toast("Pembuat Excel belum termuat. Muat ulang halaman.");
+    const A = [[(S.settings.outlet || "Coffee Rouna") + " · Laporan laba rugi " + monthLabel(mo)], ["Dicetak " + fdate(today()) + " " + ftime(Date.now())], [], ["Pos", "Rupiah", "% pendapatan"]];
+    L.forEach(l => A.push(l.k === "head" ? [l.label] : [(l.k === "row" ? "   " : "") + l.label, Math.round(l.v), P.rev ? l.v / P.rev : ""]));
+    A.push([], ["Catatan"], ...notes.map(n => [n]));
+    const ws = XLSX.utils.aoa_to_sheet(A); ws["!cols"] = [{wch: 58}, {wch: 16}, {wch: 14}];
+    for (let r = 4; r < A.length; r++) { const a = ws[XLSX.utils.encode_cell({r, c: 1})], b = ws[XLSX.utils.encode_cell({r, c: 2})]; if (a && typeof a.v === "number") a.z = "#,##0;(#,##0)"; if (b && typeof b.v === "number") b.z = "0.0%"; }
+    const xd = d => (Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 864e5;
+    const B = [["Tanggal", "Detail", "Kategori", "Grup", "Metode", "Dibayar kepada", "Biaya (Rp)"]];
+    ex.forEach(e => B.push([e.date ? xd(e.date) : "", e.note || "", catLabel(e.cat), groupOf(e.cat), e.pay || "", e.to || "", +e.amt || 0]));
+    B.push([], ["", "TOTAL", "", "", "", "", P.book]);
+    const ws2 = XLSX.utils.aoa_to_sheet(B); ws2["!cols"] = [{wch: 12}, {wch: 42}, {wch: 26}, {wch: 24}, {wch: 10}, {wch: 26}, {wch: 14}];
+    for (let r = 1; r < B.length; r++) { const c = ws2[XLSX.utils.encode_cell({r, c: 6})]; if (c && typeof c.v === "number") c.z = "#,##0"; const d = ws2[XLSX.utils.encode_cell({r, c: 0})]; if (d && typeof d.v === "number") d.z = "dd/mm/yyyy"; }
+    if (ex.length) ws2["!autofilter"] = {ref: `A1:G${ex.length + 1}`};
+    const C = [["Nilai stok saat diunduh (" + fdate(today()) + ")", "Rupiah"], ["Gudang", sv.gudang], ["Bar", sv.bar], ["Kitchen", sv.kitchen], ["Total", sv.total], [], ["Stok sistem × harga bahan terakhir. Angka pasti setelah opname fisik."]];
+    const ws3 = XLSX.utils.aoa_to_sheet(C); ws3["!cols"] = [{wch: 40}, {wch: 16}]; for (let r = 1; r <= 4; r++) ws3[XLSX.utils.encode_cell({r, c: 1})].z = "#,##0";
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Laba Rugi"); XLSX.utils.book_append_sheet(wb, ws2, "Pengeluaran"); XLSX.utils.book_append_sheet(wb, ws3, "Nilai Stok");
+    XLSX.writeFile(wb, name + ".xlsx"); return toast("Excel laporan " + monthLabel(mo) + " diunduh.");
+  }
+  try { toast("Menyiapkan PDF…"); await loadPdfLib(); } catch (e) { return toast("PDF gagal dimuat. Cek koneksi internet."); }
+  const {jsPDF} = window.jspdf, doc = new jsPDF({unit: "mm", format: "a4"}), R = v => ({content: v < 0 ? "(" + pdfRp(-v) + ")" : pdfRp(v), styles: {halign: "right"}});
+  pdfHead(doc, "Laporan Laba Rugi · " + monthLabel(mo), `Omset ${pdfRp(P.rev)} · beban ${pdfRp(P.beban)} · net profit ${pdfRp(P.net)} (${pc(P.net)})`);
+  const body = L.map(l => l.k === "head" ? [{content: l.label, colSpan: 3, styles: {fontStyle: "bold", fillColor: [236, 232, 226]}}]
+    : l.k === "total" ? [{content: l.label, styles: {fontStyle: "bold"}}, {...R(l.v), styles: {halign: "right", fontStyle: "bold"}}, {content: pc(l.v), styles: {halign: "right", fontStyle: "bold"}}]
+    : ["   " + l.label, R(l.v), {content: pc(l.v), styles: {halign: "right"}}]);
+  doc.autoTable({startY: 41, styles: {fontSize: 9, cellPadding: 1.6}, headStyles: {fillColor: [30, 30, 30], textColor: 255}, margin: {left: 12, right: 12}, head: [["Pos", "Rupiah", "% pendapatan"]], body, columnStyles: {0: {cellWidth: 112}}});
+  let y = doc.lastAutoTable.finalY + 6;
+  doc.autoTable({startY: y, styles: {fontSize: 9, cellPadding: 1.6}, headStyles: {fillColor: [30, 30, 30], textColor: 255}, margin: {left: 12, right: 12}, head: [["Nilai stok saat dicetak", "Rupiah"]],
+    body: [["Gudang", R(sv.gudang)], ["Bar", R(sv.bar)], ["Kitchen", R(sv.kitchen)], [{content: "Total", styles: {fontStyle: "bold"}}, {...R(sv.total), styles: {halign: "right", fontStyle: "bold"}}]], columnStyles: {0: {cellWidth: 112}}});
+  y = doc.lastAutoTable.finalY + 6; doc.setFontSize(8); doc.setTextColor(90);
+  [...notes, "Nilai stok = stok sistem × harga bahan terakhir; angka pasti setelah opname fisik."].forEach(n => { const t = doc.splitTextToSize("• " + n, 186); if (y > 280) { doc.addPage(); y = 20; } doc.text(t, 12, y); y += t.length * 4; });
+  doc.setTextColor(30); doc.addPage(); pdfHead(doc, "Rincian pengeluaran · " + monthLabel(mo), `${ex.length} transaksi · total ${pdfRp(P.book)}`);
+  doc.autoTable({startY: 41, styles: {fontSize: 7.5, cellPadding: 1.4}, headStyles: {fillColor: [30, 30, 30], textColor: 255}, margin: {left: 10, right: 10}, head: [["Tanggal", "Detail", "Kategori", "Dibayar kepada", "Biaya"]],
+    body: [...ex.map(e => [e.date ? fdate(e.date) : "-", e.note || "-", catLabel(e.cat), e.to || "", R(+e.amt || 0)]), [{content: "TOTAL", colSpan: 4, styles: {fontStyle: "bold"}}, {...R(P.book), styles: {halign: "right", fontStyle: "bold"}}]],
+    columnStyles: {0: {cellWidth: 26}, 1: {cellWidth: 70}, 2: {cellWidth: 40}, 3: {cellWidth: 30}}});
+  doc.save(name + ".pdf"); toast("PDF laporan " + monthLabel(mo) + " diunduh.");
 }
 async function exportPnl() {
   if (!S.dl) return;
@@ -4875,7 +4942,7 @@ const ACT3 = {
   stockCard: b => modalStockCard(b.dataset.id),
   auReload: () => { S.audit = null; render(); }
 };
-const SUBMIT3 = {exDl: submitExDl, mbSave: submitMbSave, bankAcc: submitBankAcc, bankTx: submitBankTx, asset: submitAsset};
+const SUBMIT3 = {pnlDl: submitPnlDl, exDl: submitExDl, mbSave: submitMbSave, bankAcc: submitBankAcc, bankTx: submitBankTx, asset: submitAsset};
 document.addEventListener("change", e => {
   const el = e.target;
   if (el.matches("[data-tx-kind]")) { const o = el.selectedOptions[0], f = el.form; if (o.dataset.from !== undefined) f.from.value = o.dataset.from; if (o.dataset.to !== undefined) f.to.value = o.dataset.to; }
