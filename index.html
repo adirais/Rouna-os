@@ -4741,11 +4741,14 @@ function hppBases(P) {
   return {list: L, sel, v: L.find(x => x.k === sel).v};
 }
 function hppBasisPanel(P, HB) {
-  const r = P.rev || 0;
+  /* 1 Des 2026: fokus ke Kas (hijau) dan Opname (kuning); Olsera, resep ROUNA dan closing hanya pembanding kecil. */
+  const r = P.rev || 0, main = HB.list.filter(x => ["opname", "kas"].includes(x.k)), small = HB.list.filter(x => !["opname", "kas"].includes(x.k));
+  const kas = HB.list.find(x => x.k === "kas").v;
   return `<div style="display:grid;gap:8px"><div class="row" style="gap:8px;align-items:baseline"><b>Dasar HPP</b><span class="small muted">pilih cara menghitung HPP untuk dashboard ini</span></div>
-    <div class="grid3" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${HB.list.map(x => `<button type="button" class="kpi kpi-btn" data-act="ui" data-k="hppBasis" data-v="${x.k}" ${x.off ? "disabled" : ""} aria-pressed="${HB.sel === x.k}" style="${HB.sel === x.k ? "border:2px solid var(--ink);" : ""}${x.off ? "opacity:.5;cursor:not-allowed;" : ""}">
-      <span class="eyebrow">${esc(x.n)} ${x.k === "kas" ? lblKas : x.k === "opname" ? lblOp : ""}</span><span class="v">${x.off ? "–" : pct(r ? x.v / r : 0)}</span><span class="small muted">${x.off ? "belum ada data" : rpk(x.v)}${HB.sel === x.k ? " · dipakai" : ""}</span></button>`).join("")}</div>
-    <div class="small muted">${esc(HB.list.find(x => x.k === HB.sel).d)}${(() => { const kas = HB.list.find(x => x.k === "kas").v; return HB.sel !== "kas" && kas > HB.v ? ` Belanja bahan ${rpk(kas)} lebih besar ${rpk(kas - HB.v)}: biasanya stok yang masih tersimpan untuk hari berikutnya, atau belanja yang terlalu banyak.` : ""; })()}</div></div>`;
+    <div class="grid2">${main.map(x => `<button type="button" class="kpi kpi-btn" data-act="ui" data-k="hppBasis" data-v="${x.k}" ${x.off ? "disabled" : ""} aria-pressed="${HB.sel === x.k}" style="${HB.sel === x.k ? "border:2px solid var(--ink);" : ""}${x.off ? "opacity:.5;cursor:not-allowed;" : ""}">
+      <span class="eyebrow">${esc(x.n)} ${x.k === "kas" ? lblKas : lblOp}</span><span class="v">${x.off ? "–" : pct(r ? x.v / r : 0)}</span><span class="small muted">${x.off ? (x.k === "opname" ? "simpan stok akhir bulan dulu" : "belum ada data") : rpk(x.v)}${HB.sel === x.k ? " · dipakai" : ""}</span></button>`).join("")}</div>
+    <div class="row small muted" style="gap:6px;flex-wrap:wrap">Pembanding: ${small.map(x => `<button type="button" class="chip" data-act="ui" data-k="hppBasis" data-v="${x.k}" ${x.off ? "disabled" : ""} aria-pressed="${HB.sel === x.k}" style="cursor:${x.off ? "not-allowed" : "pointer"};${x.off ? "opacity:.5;" : ""}${HB.sel === x.k ? "border:2px solid var(--ink);" : ""}">${esc(x.n)} ${x.off ? "–" : pct(r ? x.v / r : 0)}</button>`).join("")}</div>
+    <div class="small muted">${esc(HB.list.find(x => x.k === HB.sel).d)}${HB.sel !== "kas" && kas > HB.v ? ` Belanja bahan ${rpk(kas)} lebih besar ${rpk(kas - HB.v)}: biasanya stok yang masih tersimpan untuk hari berikutnya, atau belanja yang terlalu banyak.` : ""}</div></div>`;
 }
 function fnbBuckets(P, hppV) {
   const r = P.rev || 0, used = new Set(), out = FNB.map(b => {
