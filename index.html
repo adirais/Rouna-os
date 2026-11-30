@@ -340,7 +340,7 @@ const SPOIL_REASONS = ["Basi/expired", "Tumpah/rusak", "Jatuh", "Gosong/gagal ma
 
 /* ---------- state ---------- */
 const S = {
-  hints: lsGet("rouna_hints") === "1", members: [], rnd: {}, mktc: [], mktcamp: {}, mktev: {}, shifts: [], salary: {}, requests: [], hrprofile: {}, sp: {}, perf: [], training: {}, logbook: [], hrMine: null, hrMineAt: 0, payables: [], tg: null, notify: {}, bank: {}, banktx: [], assets: [], audit: null, db: null, assets: null, sample: null, dl: null, session: null, authMode: "login", authUser: "", readOnly: false,
+  hints: lsGet("rouna_hints") === "1", stocksnap: {}, members: [], rnd: {}, mktc: [], mktcamp: {}, mktev: {}, shifts: [], salary: {}, requests: [], hrprofile: {}, sp: {}, perf: [], training: {}, logbook: [], hrMine: null, hrMineAt: 0, payables: [], tg: null, notify: {}, bank: {}, banktx: [], assets: [], audit: null, db: null, assets: null, sample: null, dl: null, session: null, authMode: "login", authUser: "", readOnly: false,
   items: {}, stock: {}, staff: {}, recipes: {}, orders: [], moves: [], closings: [], sales: [], attendance: [], daily: [], olsmonth: [], vouchers: [], expenses: [], cash: [], payroll: [], prices: {}, sops: [], calibs: [], briefs: [], docs: [], sop: {}, settings: {},
   ready: {}, me: lsGet("runa_me"), view: lsGet("runa_view") || "home",
   ui: {q: "", cat: "", area: "", st: "", range: 30, closeArea: "bar", recDate: "", salesDay: "", ordTab: "aktif", setTab: "staf", menuTab: "menu", menuId: "", absMonth: today().slice(0, 7), finTab: "pl", finMonth: today().slice(0, 7), anTab: "menu", priceItem: "", sopTab: "check", docId: ""},
@@ -542,6 +542,7 @@ async function startData(session) {
     subscribe(S.db.collection("bank"), "bank", mapColl("bank"));
     subscribe(S.db.collection("banktx").orderBy("month", "desc").limit(24), "banktx", listColl("banktx"));
     subscribe(S.db.collection("assets"), "assets", listColl("assets"));
+    subscribe(S.db.collection("stocksnap"), "stocksnap", mapColl("stocksnap"));
     subscribe(S.db.collection("briefs").orderBy("date", "desc").limit(3), "briefs", listColl("briefs"));
   }
   if (["owner", "manager", "finance", "headbar"].includes(r0.data)) subscribe(S.db.collection("cash").orderBy("month", "desc").limit(13), "cash", listColl("cash"));
@@ -2364,6 +2365,7 @@ async function submitRndLog(form) {
 const ACT7 = {
   exDl: () => modalExDl(),
   pnlDl: () => modalPnlDl(),
+  stockSnap: b => saveStockSnap(b.dataset.mo),
   rndNew: () => modalRnd(), rndEdit: b => modalRnd(b.dataset.id), rndLog: b => modalRndLog(b.dataset.id),
   rndOpen: b => { S.ui.rndId = b.dataset.id; window.scrollTo(0, 0); render(); },
   rndDel: b => confirmBox("Hapus proyek R&D?", "Proyek dan progressnya hilang dari daftar. Mutasi stok bahan yang sudah dipakai tetap tercatat.", "Hapus", async () => { if (await guard(() => mergeDoc("rnd/" + b.dataset.id, {void: true}))) { closeModal(); S.ui.rndId = ""; toast("Proyek dihapus."); render(); } }),
@@ -2708,9 +2710,10 @@ function viewPnl(mo) {
   ${fnbDashboard(P)}
   ${laborPanel(S.ui.finMonth)}
   ${primeCard(P)}
+  ${hppOpnameCard(P)}
   ${deprCard(P)}
   ${au.length ? `<section class="panel"><h2>Temuan pemeriksaan</h2><div style="display:grid;gap:8px">${au.map(([c, t, d]) => `<div class="alert ${c}"><div class="grow"><b>${t}</b><div class="small">${d}</div></div></div>`).join("")}</div></section>` : ""}
-  <section class="panel"><div class="panel-h"><h2>Laporan laba rugi · ${monthLabel(mo)}</h2><button class="btn sm" data-act="pnlDl">Unduh laporan</button></div>
+  <section class="panel"><div class="panel-h"><h2>Laporan laba rugi · ${monthLabel(mo)}</h2><span class="row" style="gap:6px">${lblKas}<button class="btn sm" data-act="pnlDl">Unduh laporan</button></span></div>
     <div class="tbl-wrap"><table><thead><tr><th>Pos</th><th class="r">Rupiah</th><th class="r">% pendapatan</th></tr></thead><tbody>
     <tr><td colspan="3"><span class="eyebrow">Pendapatan</span></td></tr>
     ${line("Omset", P.rev, {indent: 1, sub: esc(P.revSrc) + " · " + P.revDays + " hari"})}${line("TOTAL PENDAPATAN", P.rev, {b: 1})}
@@ -2728,10 +2731,11 @@ function viewPnl(mo) {
     </tbody></table></div></section>
   <div class="grid2">
     <section class="panel"><h2>Metrik</h2><div class="list">
-      <div class="li"><div class="grow">Bahan baku murni<span class="sub small muted">pembelian bar + kitchen + RnD</span></div><span class="num">${pc(P.bb)}</span></div>
-      <div class="li"><div class="grow">Produk vendor<span class="sub small muted">cake, donat, galon, gas, cup, Mad Patty</span></div><span class="num">${pc(P.vendor)}</span></div>
+      ${(() => { const h = hppOpname(P); return h.hpp == null ? "" : `<div class="li"><div class="grow">HPP opname ${lblOp}<span class="sub small muted">stok awal + pembelian − stok akhir</span></div><span class="num">${pc(h.hpp)}</span></div>`; })()}
+      <div class="li"><div class="grow">Bahan baku murni ${lblKas}<span class="sub small muted">pembelian bar + kitchen + RnD</span></div><span class="num">${pc(P.bb)}</span></div>
+      <div class="li"><div class="grow">Produk vendor ${lblKas}<span class="sub small muted">cake, donat, galon, gas, cup, Mad Patty</span></div><span class="num">${pc(P.vendor)}</span></div>
       <div class="li"><div class="grow">Tenaga kerja<span class="sub small muted">gaji bersih + kasbon + part time + lembur</span></div><span class="num">${pc(P.labor)}</span></div>
-      <div class="li"><div class="grow">Prime cost<span class="sub small muted">bahan baku + vendor + tenaga kerja</span></div><span class="num">${pc(P.bb + P.vendor + P.labor)}</span></div>
+      <div class="li"><div class="grow">Prime cost ${lblKas}<span class="sub small muted">bahan baku + vendor + tenaga kerja</span></div><span class="num">${pc(P.bb + P.vendor + P.labor)}</span></div>
     </div></section>
     <section class="panel"><h2>Pembanding dari sistem</h2><div class="list">
       <div class="li"><div class="grow">Bahan terpakai menurut closing<span class="sub small muted">${P.nClose} hari closing · termasuk waste ${rp(P.waste)} · bahan R&amp;D ${rp(rndMonthCost(P.mo))} tidak termasuk</span></div><span class="num">${rp(P.use + P.waste)}</span></div>
@@ -2748,7 +2752,7 @@ function viewExpenses(mo) {
   const cats = [...new Set(all.map(e => e.cat))];
   return `<div class="grid2"><section class="panel"><div class="panel-h"><h2>Per grup</h2><span class="num">${rp(all.reduce((s, e) => s + (+e.amt || 0), 0))}</span></div>
       ${Object.keys(byG).length ? `<div class="hbars">${EXP_GROUPS.map(g => g[0]).filter(g => byG[g]).map(g => `<button class="hb" data-act="ui" data-k="exCat" data-v="g:${esc(g)}" style="background:none;border:0;padding:0;text-align:left;cursor:pointer;color:inherit;font:inherit"><span>${esc(g)}</span><span class="num">${rpk(byG[g])}</span><div class="bar"><i style="width:${byG[g] / mx * 100}%"></i></div></button>`).join("")}</div>` : `<div class="empty">Belum ada pengeluaran di ${monthLabel(mo)}.</div>`}</section>
-    <section class="panel"><h2>Cara mencatat</h2><div class="small" style="display:grid;gap:6px"><div>Catat <b>semua</b> uang keluar di sini, termasuk belanja bahan baku, kasbon (kategori Gaji), saving, dan petty cash, sama seperti buku pengeluaran.</div><div>Saving dan Petty Cash tidak dihitung sebagai beban. Gaji bersih karyawan diisi sebagai total di tab Gaji.</div><div>Isi <b>Dibayar kepada</b> agar pemeriksaan vendor dan pembayaran ke pemilik otomatis.</div></div></section></div>
+    <section class="panel"><h2>Cara mencatat</h2><div class="small" style="display:grid;gap:6px"><div>Catat <b>semua</b> uang keluar di sini, termasuk belanja bahan baku, kasbon (kategori Gaji), saving, dan petty cash, sama seperti buku pengeluaran.</div><div>Saving tidak dihitung sebagai beban; Petty Cash dihitung beban. Gaji bersih karyawan diisi sebagai total di tab Gaji.</div><div>Isi <b>Dibayar kepada</b> agar pemeriksaan vendor dan pembayaran ke pemilik otomatis.</div></div></section></div>
   <section class="panel" style="gap:10px"><div class="row"><div style="flex:1 1 200px"><input id="ex-q" data-ui="exQ" value="${esc(u.exQ || "")}" placeholder="Cari detail atau penerima…" aria-label="Cari pengeluaran"></div>
     <select id="ex-f" data-ui="exCat" style="width:auto" aria-label="Kategori"><option value="">Semua kategori</option>${EXP_GROUPS.map(([g, cs]) => `<optgroup label="${esc(g)}"><option value="g:${esc(g)}" ${u.exCat === "g:" + g ? "selected" : ""}>Semua ${esc(g)}</option>${cs.filter(c => cats.includes(c)).map(c => `<option value="${esc(c)}" ${u.exCat === c ? "selected" : ""}>${esc(catLabel(c))}</option>`).join("")}</optgroup>`).join("")}</select></div>
     <div class="panel-h"><span class="small muted">${ex.length} transaksi</span><div class="row"><span class="num"><b>${rp(tot)}</b></span><button class="btn sm" data-act="exDl">Unduh</button></div></div>
@@ -2945,6 +2949,43 @@ function modalPnlDl() {
 /* 1 Des 2026: format laporan mengikuti laporan bulanan Rouna (Agustus), tanpa rincian pengeluaran dan tanpa catatan kaki.
    Basis kas: pajak masa lalu, utang invoice, petty cash masuk beban operasional. Ditambah posisi net profit: kas + stok (gudang & area) - utang bahan baku.
    PDF memakai font helvetica (WinAnsi): jangan pakai karakter di luar Latin-1 seperti − atau ×. */
+/* 1 Des 2026: HPP opname = stok akhir bulan lalu + pembelian bahan bulan ini − stok akhir bulan ini.
+   Stok akhir bulan disimpan di stocksnap/<YYYY-MM> setelah opname akhir bulan (tombol "Simpan stok akhir bulan").
+   Pembelian = bahan & vendor & petty cash yang dibayar bulan ini − pelunasan invoice bulan lalu + invoice bulan ini yang belum lunas per akhir bulan.
+   Label: hijau "Kas" = basis pengeluaran kas (dipakai di laporan); kuning "Opname" = basis stok fisik. */
+const prevMo = mo => { const [y, m] = mo.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
+const lblKas = `<span class="chip" style="background:#DCEFD9;color:#1E6B2F;border-color:#9CCB97">Kas</span>`;
+const lblOp = `<span class="chip" style="background:#FFF1BF;color:#7A5A00;border-color:#E8C95A">Opname</span>`;
+function hppOpname(P) {
+  const mo = P.mo, a = S.stocksnap?.[prevMo(mo)], b = S.stocksnap?.[mo], end = mo + "-31";
+  const bahan = [...EXP_GROUPS[0][1], ...EXP_GROUPS[1][1], "Petty Cash"];
+  const buy = P.ex.filter(e => bahan.includes(e.cat)).reduce((s, e) => s + (+e.amt || 0), 0);
+  const payOld = P.ex.filter(e => e.payable && bahan.includes(e.cat) && (S.payables.find(p => p.id === e.payable)?.date || mo) < mo + "-01").reduce((s, e) => s + (+e.amt || 0), 0);
+  const utNew = S.payables.filter(p => !p.void && (p.date || "").startsWith(mo)).reduce((s, p) => s + Math.max(0, (+p.amt || 0) - Object.values(p.paid || {}).filter(x => !x.void && (x.date || "") <= end).reduce((t, x) => t + (+x.amt || 0), 0)), 0);
+  const beli = buy - payOld + utNew;
+  return {a, b, buy, payOld, utNew, beli, hpp: a && b ? a.total + beli - b.total : null};
+}
+function stockSnapNow(mo) { const v = stockValNow(); return {month: mo, gudang: Math.round(v.gudang), bar: Math.round(v.bar), kitchen: Math.round(v.kitchen), area: Math.round(v.area), total: Math.round(v.total), at: Date.now(), by: S.me}; }
+async function saveStockSnap(mo) {
+  const old = S.stocksnap?.[mo], v = stockSnapNow(mo);
+  if (old && !confirm(`Stok akhir ${monthLabel(mo)} sudah tersimpan ${rp(old.total)}. Ganti dengan stok sekarang ${rp(v.total)}?`)) return;
+  if (await guard(() => S.db.doc("stocksnap/" + mo).set(v))) toast(`Stok akhir ${monthLabel(mo)} tersimpan: ${rp(v.total)}.`);
+}
+function hppOpnameCard(P) {
+  const h = hppOpname(P), pc = v => P.rev ? pct(v / P.rev) : "-", can = ["owner", "manager", "finance"].includes(realRole());
+  const snap = (x, l) => x ? `<span class="num">${rp(x.total)}</span>` : `<span class="small muted">belum disimpan</span>`;
+  return `<section class="panel"><div class="panel-h"><div><h2>HPP bahan baku ${lblOp}</h2><span class="small muted">Dari opname: stok awal + pembelian − stok akhir. Paling akurat untuk menilai food cost.</span></div>
+    ${can ? `<button class="btn sm" data-act="stockSnap" data-mo="${P.mo}">${h.b ? "Perbarui" : "Simpan"} stok akhir ${monthLabel(P.mo)}</button>` : ""}</div>
+    <div class="list">
+      <div class="li"><div class="grow">Stok awal<span class="sub small muted">stok akhir ${monthLabel(prevMo(P.mo))}${h.a?.note ? " · " + esc(h.a.note) : ""}</span></div>${snap(h.a)}</div>
+      <div class="li"><div class="grow">Pembelian bahan, vendor &amp; petty cash ${lblKas}<span class="sub small muted">dibayar bulan ini</span></div><span class="num">${rp(h.buy)}</span></div>
+      ${h.payOld ? `<div class="li"><div class="grow">− Pelunasan invoice bulan lalu<span class="sub small muted">barangnya sudah ada di stok awal</span></div><span class="num">(${rp(h.payOld)})</span></div>` : ""}
+      ${h.utNew ? `<div class="li"><div class="grow">+ Invoice bahan bulan ini belum lunas<span class="sub small muted">barang sudah datang, belum dibayar per akhir bulan</span></div><span class="num">${rp(h.utNew)}</span></div>` : ""}
+      <div class="li"><div class="grow">− Stok akhir<span class="sub small muted">${h.b ? "gudang " + rp(h.b.gudang) + " · area " + rp(h.b.area) + (h.b.note ? " · " + esc(h.b.note) : "") : "simpan setelah opname akhir bulan (gudang + bar + kitchen)"}</span></div>${snap(h.b)}</div>
+      <div class="li"><div class="grow"><b>HPP opname</b> ${lblOp}</div><span class="num"><b>${h.hpp == null ? "-" : rp(h.hpp)}</b>${h.hpp == null ? "" : ` <span class="small muted">${pc(h.hpp)} omzet</span>`}</span></div>
+      <div class="li"><div class="grow">Belanja bahan &amp; vendor ${lblKas}<span class="sub small muted">yang dipakai di laporan laba-rugi (basis kas)</span></div><span class="num">${rp(h.buy)} <span class="small muted">${pc(h.buy)} omzet</span></span></div>
+    </div></section>`;
+}
 function stockValNow() {
   const v = {gudang: 0, bar: 0, kitchen: 0};
   itemsArr().forEach(i => { const st = stockOf(i.id), c = itemCost(i.id); v.gudang += Math.max(0, +st.gudang || 0) * c; if (v[i.area] != null) v[i.area] += Math.max(0, +st.area || 0) * c; });
@@ -2956,6 +2997,7 @@ function pnlReport(P) {
   const pajakInt = P.ex.filter(e => e.cat === "Internal" && /pajak|bapenda/i.test((e.note || "") + " " + (e.to || ""))).reduce((s, e) => s + (+e.amt || 0), 0);
   const known = new Set(EXP_GROUPS.flatMap(g => g[1])), other = Object.keys(P.byCat).filter(k => !known.has(k)).reduce((s, k) => s + c(k), 0);
   const sec = (title, rows, totLabel, j) => { add(title, j ? "Jumlah" : null, j ? "h2" : "sub"); rows.forEach(([l, v]) => add(l, v, "row", "c")); const t = rows.reduce((s, x) => s + (x[1] || 0), 0); add(totLabel, t, "tot"); return t; };
+  add("Basis laporan: PENGELUARAN KAS", "KAS", "kasH");
   add("Pendapatan", null, "h1"); add("Pendapatan Operasional", "Jumlah", "h2");
   add("Omset", P.rev, "row", "l"); add("Tax 10", null, "row", "l"); add("Service 5%", null, "row", "l");
   add("Total Pendapatan Operasional", P.rev, "tot", "l"); add("Pendapatan Lain-Lain", 0, "row", "l"); add("Total Pendapatan Lain-Lain", 0, "tot", "l");
@@ -2973,6 +3015,10 @@ function pnlReport(P) {
   add(P.saving ? "LABA BERSIH (Sebelum Saving)" : "LABA BERSIH", laba, "big"); if (P.saving) add("Saving", P.saving, "rowb", "c"); add("Bonus Karyawan", bonus, "rowb", "c");
   add("NET PROFIT", net, "green"); add("Sharing Profit :", null, "blue");
   add(Math.round(sa * 100) + "%", net * sa, "blue"); add(Math.round((1 - sa) * 100) + "%", net * (1 - sa), "blue");
+  const h = hppOpname(P), pcs = v => P.rev ? " (" + (v / P.rev * 100).toFixed(1).replace(".", ",") + "% omzet)" : "";
+  add("HPP Bahan Baku", null, "sub");
+  add("Belanja bahan & vendor [KAS]" + pcs(h.buy), h.buy, "kas", "l");
+  add("HPP opname [OPNAME]" + (h.hpp == null ? " - stok awal/akhir belum disimpan" : pcs(h.hpp)), h.hpp == null ? "-" : h.hpp, "op", "l");
   const op = openPay(), byC = {}; op.forEach(x => byC[x.cat || "Lainnya"] = (byC[x.cat || "Lainnya"] || 0) + sisa(x));
   const bbCats = ["Bahan Baku Bar", "Bahan Baku Kitchen", "Vendor Cake&Pastry"], bbUt = bbCats.reduce((s, k) => s + (byC[k] || 0), 0);
   const otherUt = Object.entries(byC).filter(([k]) => !bbCats.includes(k));
@@ -3004,12 +3050,12 @@ async function submitPnlDl(form) {
   const {jsPDF} = window.jspdf, doc = new jsPDF({unit: "mm", format: "a4"}), W = doc.internal.pageSize.getWidth();
   doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.text((S.settings.outlet || "Coffee Rouna") + " · Laporan Keuangan " + monthLabel(mo), W / 2, 9, {align: "center"});
   const ST = {h1: [[244, 204, 204], 0, "bold", 7], h2: [[244, 204, 204], 0, "bold", 7], sub: [[234, 153, 153], 0, "bold", 7], sub2: [[244, 204, 204], 0, "bold", 7],
-    tot: [[204, 0, 0], 255, "bold", 7], big: [[255, 153, 0], 0, "bold", 10], blue: [[74, 134, 232], 255, "bold", 7], green: [[106, 168, 79], 255, "bold", 11], row: [null, 0, "normal", 6.8], rowb: [null, 0, "bold", 6.8], gap: [null, 0, "normal", 3]};
+    tot: [[204, 0, 0], 255, "bold", 7], kasH: [[106, 168, 79], 255, "bold", 7], kas: [[217, 234, 211], 0, "bold", 6.8], op: [[255, 242, 204], 0, "bold", 6.8], big: [[255, 153, 0], 0, "bold", 10], blue: [[74, 134, 232], 255, "bold", 7], green: [[106, 168, 79], 255, "bold", 11], row: [null, 0, "normal", 6.8], rowb: [null, 0, "bold", 6.8], gap: [null, 0, "normal", 3]};
   const body = R.map(r => [r.l, fmtV(r.v)]);
   doc.autoTable({startY: 12, body, theme: "grid", margin: {left: (W - 150) / 2, top: 10, bottom: 6}, tableWidth: 150, styles: {fontSize: 6.8, cellPadding: .35, lineColor: [0, 0, 0], lineWidth: .15, textColor: 0, valign: "middle"},
     columnStyles: {0: {cellWidth: 75}, 1: {cellWidth: 75, halign: "center"}},
     didParseCell: d => { const r = R[d.row.index], st = ST[r.t] || ST.row; if (st[0]) d.cell.styles.fillColor = st[0]; d.cell.styles.textColor = st[1]; d.cell.styles.fontStyle = st[2]; d.cell.styles.fontSize = st[3];
-      if (d.column.index === 0) d.cell.styles.halign = ["row", "rowb"].includes(r.t) ? (r.al === "l" ? "left" : "center") : (r.al === "l" && r.t === "tot" ? "left" : "center");
+      if (d.column.index === 0) d.cell.styles.halign = ["row", "rowb", "kas", "op"].includes(r.t) ? (r.al === "l" ? "left" : "center") : (r.al === "l" && r.t === "tot" ? "left" : "center");
       if (d.column.index === 1 && ["h2", "sub2"].includes(r.t) && r.v === "Jumlah") d.cell.styles.fillColor = [224, 102, 102];
       if (["big", "green"].includes(r.t)) d.cell.styles.minCellHeight = 7; if (r.t === "gap") d.cell.styles.minCellHeight = 3; }});
   doc.save(name + ".pdf"); toast("PDF laporan " + monthLabel(mo) + " diunduh.");
