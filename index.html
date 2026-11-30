@@ -2967,10 +2967,10 @@ function pnlReport(P) {
   beban += sec("Biaya Operasional (non-produksi)", [["Inventory", c("Inventori")], ["Maintanance & Repair", c("Maintanance & Repair")], ["Marketing", c("Marketing")], ["Refund Customer", c("Refund Customer")], ["Admin Bank", c("Admin Bank")], ["Operasional Umum", c("Internal") - pajakInt + other], ["Pajak", c("Pajak") + pajakInt], ["Utang Invoice Bulan Sebelumnya", c("Utang Invoice Bulan Sebelumnya")], ["Petty Cash", c("Petty Cash")]], "Total Operasional (non-produksi)");
   beban += sec("Utility & Lainnya", [["Listrik", c("Listrik")], ["Internet", c("Internet")], ["Utilitas lain", c("Utilitas")]], "Total Biaya Utility");
   add("TOTAL BEBAN OPERASIONAL", beban, "tot");
-  add("Non-Beban", null, "sub"); add("Saving (Sewa + Kulkas + PBB)", P.saving, "row", "c");
+  if (P.saving) { add("Non-Beban", null, "sub"); add("Saving (Sewa + Kulkas + PBB)", P.saving, "row", "c"); }
   const laba = P.rev - beban, bonus = c("Bonus"), net = laba - P.saving - bonus;
   add("LABA RUGI", null, "blue"); add("Total Pendapatan", P.rev, "rowb", "c"); add("Total Beban Operasional", beban, "rowb", "c"); add("", null, "gap");
-  add("LABA BERSIH (Sebelum Saving)", laba, "big"); add("Saving", P.saving, "rowb", "c"); add("Bonus Karyawan", bonus, "rowb", "c");
+  add(P.saving ? "LABA BERSIH (Sebelum Saving)" : "LABA BERSIH", laba, "big"); if (P.saving) add("Saving", P.saving, "rowb", "c"); add("Bonus Karyawan", bonus, "rowb", "c");
   add("NET PROFIT", net, "green"); add("Sharing Profit :", null, "blue");
   add(Math.round(sa * 100) + "%", net * sa, "blue"); add(Math.round((1 - sa) * 100) + "%", net * (1 - sa), "blue");
   const op = openPay(), byC = {}; op.forEach(x => byC[x.cat || "Lainnya"] = (byC[x.cat || "Lainnya"] || 0) + sisa(x));
