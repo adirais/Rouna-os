@@ -2951,14 +2951,14 @@ function modalPnlDl() {
    PDF memakai font helvetica (WinAnsi): jangan pakai karakter di luar Latin-1 seperti − atau ×. */
 /* 1 Des 2026: HPP opname = stok akhir bulan lalu + pembelian bahan bulan ini − stok akhir bulan ini.
    Stok akhir bulan disimpan di stocksnap/<YYYY-MM> setelah opname akhir bulan (tombol "Simpan stok akhir bulan").
-   Pembelian = bahan & vendor & petty cash yang dibayar bulan ini − pelunasan invoice bulan lalu + invoice bulan ini yang belum lunas per akhir bulan.
+   Pembelian = bahan & vendor (kategori HPP di FNB) yang dibayar bulan ini − pelunasan invoice bulan lalu + invoice bulan ini yang belum lunas per akhir bulan.
    Label: hijau "Kas" = basis pengeluaran kas (dipakai di laporan); kuning "Opname" = basis stok fisik. */
 const prevMo = mo => { const [y, m] = mo.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
 const lblKas = `<span class="chip" style="background:#DCEFD9;color:#1E6B2F;border-color:#9CCB97">Kas</span>`;
 const lblOp = `<span class="chip" style="background:#FFF1BF;color:#7A5A00;border-color:#E8C95A">Opname</span>`;
 function hppOpname(P) {
   const mo = P.mo, a = S.stocksnap?.[prevMo(mo)], b = S.stocksnap?.[mo], end = mo + "-31";
-  const bahan = [...EXP_GROUPS[0][1], ...EXP_GROUPS[1][1], "Petty Cash"];
+  const bahan = FNB[0].cats; /* sama dengan "Belanja bahan (kas)" di dashboard F&B */
   const buy = P.ex.filter(e => bahan.includes(e.cat)).reduce((s, e) => s + (+e.amt || 0), 0);
   const payOld = P.ex.filter(e => e.payable && bahan.includes(e.cat) && (S.payables.find(p => p.id === e.payable)?.date || mo) < mo + "-01").reduce((s, e) => s + (+e.amt || 0), 0);
   const utNew = S.payables.filter(p => !p.void && (p.date || "").startsWith(mo)).reduce((s, p) => s + Math.max(0, (+p.amt || 0) - Object.values(p.paid || {}).filter(x => !x.void && (x.date || "") <= end).reduce((t, x) => t + (+x.amt || 0), 0)), 0);
@@ -2978,7 +2978,7 @@ function hppOpnameCard(P) {
     ${can ? `<button class="btn sm" data-act="stockSnap" data-mo="${P.mo}">${h.b ? "Perbarui" : "Simpan"} stok akhir ${monthLabel(P.mo)}</button>` : ""}</div>
     <div class="list">
       <div class="li"><div class="grow">Stok awal<span class="sub small muted">stok akhir ${monthLabel(prevMo(P.mo))}${h.a?.note ? " · " + esc(h.a.note) : ""}</span></div>${snap(h.a)}</div>
-      <div class="li"><div class="grow">Pembelian bahan, vendor &amp; petty cash ${lblKas}<span class="sub small muted">dibayar bulan ini</span></div><span class="num">${rp(h.buy)}</span></div>
+      <div class="li"><div class="grow">Pembelian bahan &amp; vendor ${lblKas}<span class="sub small muted">dibayar bulan ini</span></div><span class="num">${rp(h.buy)}</span></div>
       ${h.payOld ? `<div class="li"><div class="grow">− Pelunasan invoice bulan lalu<span class="sub small muted">barangnya sudah ada di stok awal</span></div><span class="num">(${rp(h.payOld)})</span></div>` : ""}
       ${h.utNew ? `<div class="li"><div class="grow">+ Invoice bahan bulan ini belum lunas<span class="sub small muted">barang sudah datang, belum dibayar per akhir bulan</span></div><span class="num">${rp(h.utNew)}</span></div>` : ""}
       <div class="li"><div class="grow">− Stok akhir<span class="sub small muted">${h.b ? "gudang " + rp(h.b.gudang) + " · area " + rp(h.b.area) + (h.b.note ? " · " + esc(h.b.note) : "") : "simpan setelah opname akhir bulan (gudang + bar + kitchen)"}</span></div>${snap(h.b)}</div>
@@ -4730,20 +4730,22 @@ const FNB_LABA = 25, fnbN = n => (Math.round(n * 10) / 10).toLocaleString("id-ID
    Pilihan lain: harga modal Olsera, resep ROUNA (qty terjual × resep), pemakaian closing. */
 function hppBases(P) {
   const cashV = (FNB[0].cats || []).reduce((s, c) => s + (P.byCat[c] || 0), 0), hs = salesForMonth(P.mo), h = hs.length ? hppRouna(hs) : null;
+  const ho = hppOpname(P);
   const L = [
+    {k: "opname", n: "HPP opname", v: ho.hpp || 0, d: "Paling akurat: stok awal + pembelian − stok akhir, dari opname fisik awal dan akhir bulan.", off: ho.hpp == null},
     {k: "kas", n: "Belanja bahan (kas)", v: cashV, d: "Semua belanja bahan & vendor yang dibayar bulan ini, termasuk stok untuk hari-hari berikutnya."},
     {k: "olsera", n: "Harga modal Olsera", v: +P.hppOls || 0, d: "Dari laporan Olsera: qty terjual × harga modal yang diisi di Olsera.", off: !(+P.hppOls > 0)},
     {k: "rouna", n: "Resep ROUNA", v: h ? h.hpp : 0, d: h ? `Qty terjual × biaya resep di ROUNA OS${h.missList.length ? ` · ${h.missList.length} produk belum punya resep` : ""}.` : "Butuh laporan Penjualan berdasarkan SKU.", off: !(h && h.hpp > 0)},
     {k: "pakai", n: "Pemakaian closing", v: (+P.use || 0) + (+P.waste || 0), d: `Bahan yang benar-benar habis menurut closing (${P.nClose} laporan), termasuk waste. Lengkap bila bar & kitchen closing setiap hari.`, off: !P.nClose}];
-  let sel = S.ui.hppBasis; if (!L.find(x => x.k === sel && !x.off)) sel = !L[1].off ? "olsera" : "kas";
+  let sel = S.ui.hppBasis; if (!L.find(x => x.k === sel && !x.off)) sel = !L[0].off ? "opname" : "kas";
   return {list: L, sel, v: L.find(x => x.k === sel).v};
 }
 function hppBasisPanel(P, HB) {
   const r = P.rev || 0;
   return `<div style="display:grid;gap:8px"><div class="row" style="gap:8px;align-items:baseline"><b>Dasar HPP</b><span class="small muted">pilih cara menghitung HPP untuk dashboard ini</span></div>
     <div class="grid3" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">${HB.list.map(x => `<button type="button" class="kpi kpi-btn" data-act="ui" data-k="hppBasis" data-v="${x.k}" ${x.off ? "disabled" : ""} aria-pressed="${HB.sel === x.k}" style="${HB.sel === x.k ? "border:2px solid var(--ink);" : ""}${x.off ? "opacity:.5;cursor:not-allowed;" : ""}">
-      <span class="eyebrow">${esc(x.n)}</span><span class="v">${x.off ? "–" : pct(r ? x.v / r : 0)}</span><span class="small muted">${x.off ? "belum ada data" : rpk(x.v)}${HB.sel === x.k ? " · dipakai" : ""}</span></button>`).join("")}</div>
-    <div class="small muted">${esc(HB.list.find(x => x.k === HB.sel).d)}${HB.sel !== "kas" && HB.list[0].v > HB.v ? ` Belanja bahan ${rpk(HB.list[0].v)} lebih besar ${rpk(HB.list[0].v - HB.v)}: biasanya stok yang masih tersimpan untuk hari berikutnya, atau belanja yang terlalu banyak.` : ""}</div></div>`;
+      <span class="eyebrow">${esc(x.n)} ${x.k === "kas" ? lblKas : x.k === "opname" ? lblOp : ""}</span><span class="v">${x.off ? "–" : pct(r ? x.v / r : 0)}</span><span class="small muted">${x.off ? "belum ada data" : rpk(x.v)}${HB.sel === x.k ? " · dipakai" : ""}</span></button>`).join("")}</div>
+    <div class="small muted">${esc(HB.list.find(x => x.k === HB.sel).d)}${(() => { const kas = HB.list.find(x => x.k === "kas").v; return HB.sel !== "kas" && kas > HB.v ? ` Belanja bahan ${rpk(kas)} lebih besar ${rpk(kas - HB.v)}: biasanya stok yang masih tersimpan untuk hari berikutnya, atau belanja yang terlalu banyak.` : ""; })()}</div></div>`;
 }
 function fnbBuckets(P, hppV) {
   const r = P.rev || 0, used = new Set(), out = FNB.map(b => {
