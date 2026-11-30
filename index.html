@@ -2598,11 +2598,12 @@ const EXP_GROUPS = [
   ["Bahan Baku Murni", ["Bahan Baku Bar", "Bahan Baku Kitchen", "RnD"]],
   ["Produk Vendor", ["Vendor Cake&Pastry", "Vendor Donat", "Galon", "Gas", "Cup", "Mad Patty"]],
   ["Gaji Karyawan", ["Gaji", "Partime", "Lembur", "Bonus"]],
-  ["Operasional (non-produksi)", ["Internal", "Inventori", "Maintanance & Repair", "Marketing", "Admin Bank", "Refund Customer", "Pajak", "Utang Invoice Bulan Sebelumnya"]],
+  ["Operasional (non-produksi)", ["Internal", "Inventori", "Maintanance & Repair", "Marketing", "Admin Bank", "Refund Customer", "Pajak", "Utang Invoice Bulan Sebelumnya", "Petty Cash"]],
   ["Utility & Lainnya", ["Listrik", "Internet", "Utilitas"]],
-  ["Non-Beban", ["Saving", "Petty Cash"]]
+  ["Non-Beban", ["Saving"]]
 ];
-const CAT_LABEL = {"Gaji": "Gaji (kasbon / potong gaji dibayar)", "Maintanance & Repair": "Maintenance & Repair", "Vendor Cake&Pastry": "Vendor Cake & Pastry", "Saving": "Saving (sewa, kulkas, PBB)", "Petty Cash": "Petty Cash (kas berpindah)"};
+/* 1 Des 2026: basis kas. Semua yang dibayar di bulan itu adalah beban bulan itu (pajak masa lalu, utang invoice, petty cash). Petty cash dihitung beban karena belanja dari petty cash tidak dicatat terpisah. */
+const CAT_LABEL = {"Gaji": "Gaji (kasbon / potong gaji dibayar)", "Maintanance & Repair": "Maintenance & Repair", "Vendor Cake&Pastry": "Vendor Cake & Pastry", "Saving": "Saving (sewa, kulkas, PBB)", "Petty Cash": "Petty Cash (belanja kecil tunai)"};
 const catLabel = c => CAT_LABEL[c] || c;
 const EXP_CATS = EXP_GROUPS.flatMap(g => g[1]);
 const groupOf = c => (EXP_GROUPS.find(g => g[1].includes(c)) || ["Operasional (non-produksi)"])[0];
@@ -2655,7 +2656,6 @@ function finAudit(P) {
   const opsTotal = P.beban - P.payNet, topV = Object.values(byTo).filter(v => !/pln|bca|telkom/i.test(v.n)).sort((a, b) => b.amt - a.amt)[0];
   if (topV && opsTotal && topV.amt / opsTotal > .08) out.push(["acc", `Vendor terbesar: ${esc(topV.n)} ${rp(topV.amt)} (${topV.c}× transaksi)`, `${pct(topV.amt / opsTotal)} dari beban di luar gaji. Bandingkan harga dan cek stok yang diterima.`]);
   if (P.byCat["Utang Invoice Bulan Sebelumnya"]) out.push(["acc", `Utang invoice bulan sebelumnya dibayar ${rp(P.byCat["Utang Invoice Bulan Sebelumnya"])}`, "Dihitung sebagai beban bulan ini (basis kas). Laba bulan ini tampak lebih kecil, bulan lalu tampak lebih besar."]);
-  if (P.petty) out.push(["acc", `Petty Cash ${rp(P.petty)} tidak dihitung sebagai beban`, "Petty cash hanya kas berpindah. Belanja yang dibayar dari petty cash dicatat sendiri per kategori."]);
   if (P.rev && P.byCat["Listrik"] && P.byCat["Listrik"] / P.rev > .04) out.push(["acc", `Listrik ${rp(P.byCat["Listrik"])} (${pct(P.byCat["Listrik"] / P.rev)} pendapatan)`, "Cek apakah tagihan gabungan atau ada tunggakan."]);
   return out;
 }
@@ -2806,7 +2806,7 @@ function exDlXlsx(rows, sel, label, slug) {
   cats.forEach(c => { const v = sel.map(m => rows.filter(e => e.month === m && e.cat === c).reduce((s, e) => s + (+e.amt || 0), 0)); B.push([groupOf(c), catLabel(c), ...v, ...(sel.length > 1 ? [v.reduce((s, x) => s + x, 0)] : [])]); });
   const colT = sel.map(m => rows.filter(e => e.month === m).reduce((s, e) => s + (+e.amt || 0), 0));
   B.push(["", "TOTAL", ...colT, ...(sel.length > 1 ? [total] : [])]);
-  B.push([], ["Catatan: Saving dan Petty Cash termasuk di sini (Non-Beban). Gaji bersih payroll tidak termasuk; lihat Keuangan → Gaji."]);
+  B.push([], ["Catatan: Saving termasuk di sini (Non-Beban); Petty Cash dihitung beban. Gaji bersih payroll tidak termasuk; lihat Keuangan → Gaji."]);
   const ws2 = XLSX.utils.aoa_to_sheet(B);
   ws2["!cols"] = [{wch: 26}, {wch: 30}, ...sel.map(() => ({wch: 14})), {wch: 14}];
   for (let r = 1; r <= cats.length + 1; r++) for (let c = 2; c < B[0].length; c++) { const x = ws2[XLSX.utils.encode_cell({r, c})]; if (x && typeof x.v === "number") x.z = "#,##0"; }
@@ -2817,7 +2817,7 @@ function exDlXlsx(rows, sel, label, slug) {
 async function exDlPdf(rows, sel, label, slug) {
   try { toast("Menyiapkan PDF…"); await loadPdfLib(); } catch (e) { return toast("PDF gagal dimuat. Cek koneksi internet."); }
   const {jsPDF} = window.jspdf, doc = new jsPDF({orientation: "landscape", unit: "mm", format: "a4"}), total = rows.reduce((s, e) => s + (+e.amt || 0), 0);
-  pdfHead(doc, "Pengeluaran · " + label, `${rows.length} transaksi · total ${pdfRp(total)} · termasuk Saving & Petty Cash, tanpa gaji bersih payroll`);
+  pdfHead(doc, "Pengeluaran · " + label, `${rows.length} transaksi · total ${pdfRp(total)} · termasuk Saving (non-beban), tanpa gaji bersih payroll`);
   const body = [];
   sel.forEach(m => { const r = rows.filter(e => e.month === m); if (!r.length) return;
     if (sel.length > 1) body.push([{content: monthLabel(m), colSpan: 6, styles: {fontStyle: "bold", fillColor: [236, 232, 226]}}]);
@@ -4626,7 +4626,7 @@ function fnbBuckets(P, hppV) {
     return {...b, v, p: r ? v / r * 100 : 0};
   });
   // kategori lain yang belum terpetakan masuk Operasional
-  Object.entries(P.byCat).forEach(([c, v]) => { if (!used.has(c) && !["Petty Cash"].includes(c) && groupOf(c) !== "Gaji Karyawan") { const o = out.find(x => x.k === "ops"); o.v += v; o.p = r ? o.v / r * 100 : 0; } });
+  Object.entries(P.byCat).forEach(([c, v]) => { if (!used.has(c) && groupOf(c) !== "Gaji Karyawan") { const o = out.find(x => x.k === "ops"); o.v += v; o.p = r ? o.v / r * 100 : 0; } });
   const cost = out.reduce((s, x) => s + x.v, 0), laba = r - cost;
   return {list: out, cost, laba, lp: r ? laba / r * 100 : 0, gross: r ? (r - out[0].v) / r * 100 : 0, prime: r ? (out[0].v + out[1].v) / r * 100 : 0};
 }
