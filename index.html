@@ -2994,7 +2994,8 @@ function stockValNow() {
   itemsArr().forEach(i => { const st = stockOf(i.id), c = itemCost(i.id); v.gudang += Math.max(0, +st.gudang || 0) * c; if (v[i.area] != null) v[i.area] += Math.max(0, +st.area || 0) * c; });
   return {...v, area: v.bar + v.kitchen, total: v.gudang + v.bar + v.kitchen};
 }
-/* 1 Des 2026: kolom "Akuntan" (basis akrual, hanya informasi). Hitungan keuangan, sharing profit dan posisi tetap memakai KAS.
+/* 2 Des 2026: kolom "Akuntan" dihapus dari laporan atas permintaan Owner; fungsi akrual (accCfg, deprInventori) disimpan untuk dipakai lagi.
+   1 Des 2026: kolom "Akuntan" (basis akrual, hanya informasi). Hitungan keuangan, sharing profit dan posisi tetap memakai KAS.
    Akrual: HPP = opname (stok awal + pembelian - stok akhir); Inventory dicatat aset lalu disusutkan (umur aset, default 5 tahun);
    pajak masa lalu & utang invoice bulan lalu bukan beban bulan ini; sewa & PBB dibagi rata per bulan (settings.acc). */
 const accCfg = () => ({sewa: 200e6, pbb: 13e6, umur: 5, ...(S.settings.acc || {})});
@@ -3008,24 +3009,22 @@ function pnlReport(P) {
   const add = (l, v, t = "row", al, v2) => R.push({l, v, t, al, v2});
   const pajakInt = P.ex.filter(e => e.cat === "Internal" && /pajak|bapenda/i.test((e.note || "") + " " + (e.to || ""))).reduce((s, e) => s + (+e.amt || 0), 0);
   const known = new Set(EXP_GROUPS.flatMap(g => g[1])), other = Object.keys(P.byCat).filter(k => !known.has(k)).reduce((s, k) => s + c(k), 0);
-  const sec = (title, rows, totLabel, j) => { add(title, j ? "Kas" : null, j ? "h2" : "sub", undefined, j ? "Akuntan" : null);
+  const sec = (title, rows, totLabel, j) => { add(title, j ? "Jumlah" : null, j ? "h2" : "sub");
     rows.forEach(([l, v, v2]) => add(l, v, "row", "c", v2 === undefined ? v : v2));
     const t = rows.reduce((s, x) => s + (typeof x[1] === "number" ? x[1] : 0), 0), t2 = rows.reduce((s, x) => s + (x[2] === undefined ? (typeof x[1] === "number" ? x[1] : 0) : (typeof x[2] === "number" ? x[2] : 0)), 0);
     add(totLabel, rows.every(x => typeof x[1] !== "number") ? "-" : t, "tot", undefined, t2); return [t, t2]; };
   let beban = 0, beban2 = 0; const acc = ([x, y]) => { beban += x; beban2 += y; };
-  add("Basis laporan: PENGELUARAN KAS", "KAS", "kasH", undefined, "AKUNTAN (info)");
-  add("Pendapatan", null, "h1"); add("Pendapatan Operasional", "Kas", "h2", undefined, "Akuntan");
+  add("Basis laporan: PENGELUARAN KAS", "KAS", "kasH");
+  add("Pendapatan", null, "h1"); add("Pendapatan Operasional", "Jumlah", "h2");
   add("Omset", P.rev, "row", "l", P.rev); add("Tax 10", null, "row", "l"); add("Service 5%", null, "row", "l");
   add("Total Pendapatan Operasional", P.rev, "tot", "l", P.rev); add("Pendapatan Lain-Lain", 0, "row", "l", 0); add("Total Pendapatan Lain-Lain", 0, "tot", "l", 0);
   add("TOTAL PENDAPATAN", P.rev, "big", undefined, P.rev);
   add("Beban/Biaya Operasional", null, "h1");
   acc(sec("Bahan Baku Murni", [["Bahan Baku Bar", c("Bahan Baku Bar")], ["Bahan Baku Kitchen", c("Bahan Baku Kitchen")], ["RnD Menu", c("RnD")]], "Total Bahan Baku Murni", 1));
   acc(sec("Produk Jadi (Vendor)", [["Vendor Cake & Pastry", c("Vendor Cake&Pastry")], ["Vendor Donat & Bomboloni", c("Vendor Donat")], ["Galon Mineral", c("Galon")], ["Gas Kitchen", c("Gas")], ["Mad Patty", c("Mad Patty")], ["Cup", c("Cup")]], "Total Produk Vendor"));
-  if (h.hpp != null) acc(sec("Penyesuaian HPP (opname)", [["Stok awal + invoice belum lunas - stok akhir", "-", h.hpp - h.buy]], "Total Penyesuaian HPP"));
   acc(sec("Gaji Karyawan", [[P.payEst ? "Gaji Karyawan (sementara, dari absensi)" : "Gaji Karyawan", P.payNet || 0], ["Service", 0], ["Kasbon", c("Gaji")], ["Dana Darurat", 0], ["Lembur", c("Lembur")], ["Partime", c("Partime")]], "Total Biaya Gaji Karyawan"));
-  acc(sec("Biaya Operasional (non-produksi)", [["Inventory (akuntan: dicatat aset)", c("Inventori"), 0], ["Penyusutan Inventory (" + cfg.umur + " tahun)", "-", deprInventori(P.mo)], ...(deprTotal(P.mo) > 0 ? [["Penyusutan daftar Aset", "-", deprTotal(P.mo)]] : []), ["Maintanance & Repair", c("Maintanance & Repair")], ["Marketing", c("Marketing")], ["Refund Customer", c("Refund Customer")], ["Admin Bank", c("Admin Bank")], ["Operasional Umum", c("Internal") - pajakInt + other], ["Pajak (akuntan: masa bulan lalu)", c("Pajak") + pajakInt, 0], ["Utang Invoice Bulan Sebelumnya", c("Utang Invoice Bulan Sebelumnya"), 0], ["Petty Cash", c("Petty Cash")]], "Total Operasional (non-produksi)"));
+  acc(sec("Biaya Operasional (non-produksi)", [["Inventory", c("Inventori")], ["Maintanance & Repair", c("Maintanance & Repair")], ["Marketing", c("Marketing")], ["Refund Customer", c("Refund Customer")], ["Admin Bank", c("Admin Bank")], ["Operasional Umum", c("Internal") - pajakInt + other], ["Pajak", c("Pajak") + pajakInt], ["Utang Invoice Bulan Sebelumnya", c("Utang Invoice Bulan Sebelumnya")], ["Petty Cash", c("Petty Cash")]], "Total Operasional (non-produksi)"));
   acc(sec("Utility & Lainnya", [["Listrik", c("Listrik")], ["Internet", c("Internet")], ["Utilitas lain", c("Utilitas")]], "Total Biaya Utility"));
-  acc(sec("Sewa & PBB (akuntan: dibagi per bulan)", [["Sewa tempat (" + rpk(cfg.sewa) + "/tahun)", "-", cfg.sewa / 12], ["PBB (" + rpk(cfg.pbb) + "/tahun)", "-", cfg.pbb / 12]], "Total Sewa & PBB"));
   add("TOTAL BEBAN OPERASIONAL", beban, "tot", undefined, beban2);
   if (P.saving) { add("Non-Beban", null, "sub"); add("Saving (Sewa + Kulkas + PBB)", P.saving, "row", "c", "-"); }
   const laba = P.rev - beban, bonus = c("Bonus"), net = laba - P.saving - bonus, laba2 = P.rev - beban2, net2 = laba2 - bonus;
@@ -3058,25 +3057,23 @@ async function submitPnlDl(form) {
   if (fmt === "xlsx") {
     if (!window.XLSX) return toast("Pembuat Excel belum termuat. Muat ulang halaman.");
     const cell = v => typeof v === "number" ? Math.round(v) : (v || "");
-    const A = [[(S.settings.outlet || "Coffee Rouna") + " · Laporan Keuangan " + monthLabel(mo)], [], ...R.filter(r => r.t !== "gap").map(r => [r.l, cell(r.v), cell(r.v2)])];
-    const ws = XLSX.utils.aoa_to_sheet(A); ws["!cols"] = [{wch: 46}, {wch: 18}, {wch: 18}];
-    for (let r = 0; r < A.length; r++) for (const ci of [1, 2]) { const x = ws[XLSX.utils.encode_cell({r, c: ci})]; if (x && typeof x.v === "number") x.z = '"Rp"#,##0;-"Rp"#,##0'; }
+    const A = [[(S.settings.outlet || "Coffee Rouna") + " · Laporan Keuangan " + monthLabel(mo)], [], ...R.filter(r => r.t !== "gap").map(r => [r.l, cell(r.v)])];
+    const ws = XLSX.utils.aoa_to_sheet(A); ws["!cols"] = [{wch: 46}, {wch: 18}];
+    for (let r = 0; r < A.length; r++) for (const ci of [1]) { const x = ws[XLSX.utils.encode_cell({r, c: ci})]; if (x && typeof x.v === "number") x.z = '"Rp"#,##0;-"Rp"#,##0'; }
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Laporan " + BLN[+mo.slice(5) - 1]);
     XLSX.writeFile(wb, name + ".xlsx"); return toast("Excel laporan " + monthLabel(mo) + " diunduh.");
   }
   try { toast("Menyiapkan PDF…"); await loadPdfLib(); } catch (e) { return toast("PDF gagal dimuat. Cek koneksi internet."); }
-  const {jsPDF} = window.jspdf, doc = new jsPDF({unit: "mm", format: "a4"}), W = doc.internal.pageSize.getWidth(), TW = 176;
+  const {jsPDF} = window.jspdf, doc = new jsPDF({unit: "mm", format: "a4"}), W = doc.internal.pageSize.getWidth(), TW = 150;
   doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.text((S.settings.outlet || "Coffee Rouna") + " · Laporan Keuangan " + monthLabel(mo), W / 2, 9, {align: "center"});
   const ST = {h1: [[244, 204, 204], 0, "bold", 7], h2: [[244, 204, 204], 0, "bold", 7], sub: [[234, 153, 153], 0, "bold", 7], sub2: [[244, 204, 204], 0, "bold", 7],
     tot: [[204, 0, 0], 255, "bold", 7], kasH: [[106, 168, 79], 255, "bold", 7], kas: [[217, 234, 211], 0, "bold", 6.8], op: [[255, 242, 204], 0, "bold", 6.8], big: [[255, 153, 0], 0, "bold", 10], blue: [[74, 134, 232], 255, "bold", 7], green: [[106, 168, 79], 255, "bold", 11], row: [null, 0, "normal", 6.8], rowb: [null, 0, "bold", 6.8], gap: [null, 0, "normal", 3]};
-  const body = R.map(r => [r.l, fmtV(r.v), fmtV(r.v2)]);
+  const body = R.map(r => [r.l, fmtV(r.v)]);
   doc.autoTable({startY: 12, body, theme: "grid", margin: {left: (W - TW) / 2, top: 10, bottom: 6}, tableWidth: TW, styles: {fontSize: 6.5, cellPadding: .3, lineColor: [0, 0, 0], lineWidth: .15, textColor: 0, valign: "middle"},
-    columnStyles: {0: {cellWidth: 86}, 1: {cellWidth: 45, halign: "center"}, 2: {cellWidth: 45, halign: "center"}},
+    columnStyles: {0: {cellWidth: 85}, 1: {cellWidth: 65, halign: "center"}},
     didParseCell: d => { const r = R[d.row.index], st = ST[r.t] || ST.row; if (st[0]) d.cell.styles.fillColor = st[0]; d.cell.styles.textColor = st[1]; d.cell.styles.fontStyle = st[2]; d.cell.styles.fontSize = st[3];
       if (d.column.index === 0) d.cell.styles.halign = ["row", "rowb", "kas", "op"].includes(r.t) ? (r.al === "l" ? "left" : "center") : (r.al === "l" && r.t === "tot" ? "left" : "center");
-      if (d.column.index > 0 && r.t === "h2") d.cell.styles.fillColor = d.column.index === 1 ? [217, 234, 211] : [255, 242, 204];
-      if (d.column.index === 2 && r.t === "kasH") { d.cell.styles.fillColor = [255, 242, 204]; d.cell.styles.textColor = 0; }
-      if (d.column.index === 2 && ["row", "rowb"].includes(r.t) && r.v2 != null) d.cell.styles.fillColor = [255, 250, 230];
+      if (d.column.index > 0 && r.t === "h2") d.cell.styles.fillColor = [224, 102, 102];
       if (["big", "green"].includes(r.t)) d.cell.styles.minCellHeight = 7; if (r.t === "gap") d.cell.styles.minCellHeight = 3; }});
   doc.save(name + ".pdf"); toast("PDF laporan " + monthLabel(mo) + " diunduh.");
 }
