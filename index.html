@@ -4039,16 +4039,28 @@ const fjam = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + " 
 /* ===== Gaji per orang ===== */
 const salaryOf = sid => S.salary[sid] || {};
 const DIVISI = {headbar: "Bar", crew: "Bar", kitchen: "Kitchen", gudang: "Gudang", finance: "Finance", manager: "Manajemen", owner: "Owner", security: "Security", ob: "OB"};
+/* 2 Des 2026: kasbon/potong gaji yang dicatat di Pengeluaran (kategori Gaji, "dibayar kepada" = nama staf) otomatis jadi potongan di gaji & slip.
+   Bila Finance mengisi kolom Kasbon manual, angka manual yang dipakai. */
+const nameToks = x => norm(x || "").split(/[^a-z0-9]+/).filter(t => t.length >= 3 && !["muh", "muhammad", "moh", "mohammad"].includes(t));
+function staffByName(to) {
+  const tt = nameToks(to); if (!tt.length) return "";
+  const c = Object.entries(S.staff).filter(([, s]) => { const st = nameToks(s.name); return tt.every(t => st.includes(t)); });
+  return c.length === 1 ? c[0][0] : "";
+}
+function kasbonEntries(mo, sid) {
+  const e = S.expenses.find(x => x.month === mo); if (!e) return [];
+  return Object.values(e.rec || {}).filter(r => !r.void && r.cat === "Gaji" && (r.staffId ? r.staffId === sid : staffByName(r.to) === sid)).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+}
 function payRows(mo) {
   const saved = payrollOf(mo)?.people || {};
   return Object.entries(S.staff).filter(([, s]) => s.active !== false && s.role !== "owner").sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, s]) => {
     const sal = salaryOf(id), a = attStats(mo, id), pk = +sal.pokok || 0, pa = sal.potAbsen != null && sal.potAbsen !== "" ? +sal.potAbsen : Math.round(pk / 26);
     const pm = sal.potTelat != null && sal.potTelat !== "" ? +sal.potTelat : potMenitDefault();
     const tunj = +sal.tunjangan || 0, lr = sal.lembur != null && sal.lembur !== "" ? +sal.lembur : lemburDefault();
-    const sv = saved[id] || {}, kas = +sv.kasbon || 0, bon = +sv.bonus || 0, ljAuto = sv.lemburJam == null || sv.lemburJam === "", lj = ljAuto ? lemburApproved(mo, id) : +sv.lemburJam || 0, pl = +sv.potLain || 0, ket = sv.ket || "";
+    const sv = saved[id] || {}, kasList = kasbonEntries(mo, id), kasAuto = kasList.reduce((t, r) => t + (+r.amt || 0), 0), kasManual = sv.kasbon != null && sv.kasbon !== "" && (+sv.kasbon > 0 || !kasAuto), kas = kasManual ? +sv.kasbon || 0 : kasAuto, bon = +sv.bonus || 0, ljAuto = sv.lemburJam == null || sv.lemburJam === "", lj = ljAuto ? lemburApproved(mo, id) : +sv.lemburJam || 0, pl = +sv.potLain || 0, ket = sv.ket || "";
     const flex = isFlex(id), potA = flex ? 0 : (a.alpha + a.sakitTS + a.izinTC) * pa, potT = flex ? 0 : Math.round(a.telatHitung * pm), lemb = Math.round(lj * lr);
     const gross = pk + tunj + lemb + bon, pot = potA + potT + kas + pl, net = gross - pot;
-    return {id, ljAuto, name: s.name, role: s.role, div: sal.divisi || DIVISI[s.role] || "", via: sal.via || "", a, pk, pa, pm, tunj, lr, lj, lemb, kas, bon, pl, ket, potA, potT, gross, pot, net};
+    return {id, ljAuto, kasList, kasAuto, kasManual, name: s.name, role: s.role, div: sal.divisi || DIVISI[s.role] || "", via: sal.via || "", a, pk, pa, pm, tunj, lr, lj, lemb, kas, bon, pl, ket, potA, potT, gross, pot, net};
   });
 }
 function viewPayPeople(mo) {
@@ -4069,7 +4081,7 @@ function viewPayPeople(mo) {
       <td class="r num">${r.pk ? rp(r.pk + r.tunj) + (r.tunj ? `<span class="sub">tunj. ${rpk(r.tunj)}</span>` : "") : `<span class="chip warn">atur</span>`}</td><td class="r num">${rp(r.potA + r.potT)}${r.potA && r.potT ? `<span class="sub">absen ${rpk(r.potA)} · telat ${rpk(r.potT)}</span>` : ""}</td>
       <td class="r"><input class="cell-in num" type="number" min="0" step="0.5" value="${r.ljAuto ? (r.lj || "") : r.lj}" title="Otomatis dari lembur yang disetujui. Ubah untuk mengganti; kosongkan untuk kembali otomatis." data-pp="lemburJam" data-sid="${r.id}" aria-label="Jam lembur ${esc(r.name)}">${r.lemb ? `<span class="sub">${rpk(r.lemb)}${r.ljAuto ? " · dari pengajuan" : ""}</span>` : r.lj && !r.lr ? `<span class="sub" style="color:var(--warn)">tarif belum diatur</span>` : ""}</td>
       <td class="r"><input class="cell-in num" type="number" min="0" step="1000" value="${r.bon || ""}" data-pp="bonus" data-sid="${r.id}" aria-label="Bonus ${esc(r.name)}"></td>
-      <td class="r"><input class="cell-in num" type="number" min="0" step="1000" value="${r.kas || ""}" data-pp="kasbon" data-sid="${r.id}" aria-label="Kasbon ${esc(r.name)}"></td>
+      <td class="r"><input class="cell-in num" type="number" min="0" step="1000" value="${r.kasManual ? r.kas : ""}" placeholder="${r.kasAuto ? r.kasAuto : ""}" title="${r.kasAuto ? "Otomatis dari Pengeluaran kategori Gaji: " + rp(r.kasAuto) + ". Isi untuk mengganti; kosongkan untuk kembali otomatis." : "Isi kasbon / potong gaji"}" data-pp="kasbon" data-sid="${r.id}" aria-label="Kasbon ${esc(r.name)}"></td>
       <td class="r"><input class="cell-in num" type="number" min="0" step="1000" value="${r.pl || ""}" data-pp="potLain" data-sid="${r.id}" aria-label="Potongan lain ${esc(r.name)}"></td>
       <td class="r num"><b>${rp(r.net)}</b></td></tr>`).join("") || `<tr><td colspan="13" class="muted">Belum ada staf aktif.</td></tr>`}
     ${rows.length ? `<tr class="tot"><td><b>Total</b></td><td></td><td class="r num">${fjam(tot2(rows, r => r.a.jam))}</td><td class="r num">${tot2(rows, r => r.a.telatHitung)} mnt</td><td class="r num">${tot2(rows, r => r.a.alpha + r.a.sakitTS + r.a.izinTC)}</td><td></td><td class="r num">${rp(tot("pk") + tot("tunj"))}</td><td class="r num">${rp(tot("potA") + tot("potT"))}</td><td class="r num">${rpk(tot("lemb"))}</td><td class="r num">${rp(tot("bon"))}</td><td class="r num">${rp(tot("kas"))}</td><td class="r num">${rp(tot("pl"))}</td><td class="r num"><b>${rp(tot("net"))}</b></td></tr>` : ""}
@@ -4101,7 +4113,7 @@ function modalPayDetail(id) {
 }
 async function setPayPerson(sid, k, v) {
   const mo = S.ui.finMonth;
-  await guard(() => mergeDoc("payroll/" + mo, {people: {[sid]: {[k]: k === "ket" ? String(v).trim().slice(0, 200) : (k === "lemburJam" && String(v).trim() === "" ? null : Math.max(0, num(v)))}}}, {month: mo}));
+  await guard(() => mergeDoc("payroll/" + mo, {people: {[sid]: {[k]: k === "ket" ? String(v).trim().slice(0, 200) : (["lemburJam", "kasbon"].includes(k) && String(v).trim() === "" ? null : Math.max(0, num(v)))}}}, {month: mo}));
 }
 async function savePayPeople() {
   const mo = S.ui.finMonth, rows = payRows(mo), sum = f => rows.reduce((s, r) => s + f(r), 0);
@@ -4230,7 +4242,13 @@ async function slipPdf(onlyId) {
     // pendapatan & potongan berdampingan
     const y0 = y + 4;
     const y1 = tbl(y0, ["PENDAPATAN", ""], [["Gaji Pokok", n0(r.pk)], ["Tunjangan Tetap", n0(r.tunj)], ["Uang Lembur", n0(r.lemb)], ["Bonus / Insentif", n0(r.bon)]], {w: half, split: 0.58, extra: {foot: [["Total Pendapatan", n0(r.gross)]], footStyles: {fillColor: [232, 240, 248], textColor: INK, fontStyle: "bold", halign: "right"}}});
-    const y2 = tbl(y0, ["POTONGAN", ""], [["Potongan Absensi", n0(r.potA)], ["Potongan Terlambat", n0(r.potT)], ["Kasbon", n0(r.kas)], ["Potongan Lain", n0(r.pl)]], {x: L + half + 4, w: half, split: 0.58, extra: {foot: [["Total Potongan", n0(r.pot)]], footStyles: {fillColor: [232, 240, 248], textColor: INK, fontStyle: "bold", halign: "right"}}});
+    /* 2 Des 2026: semua potongan yang tercatat di sistem, dengan rinciannya */
+    const flexL = isFlex(r.id) ? " (jam fleksibel)" : "", hAbs = a.alpha + a.sakitTS + a.izinTC;
+    const potBody = [[`Potongan Absensi${flexL ? flexL : ` (${hAbs} hari x ${n0(r.pa)})`}`, n0(r.potA)], [`Potongan Terlambat${flexL ? flexL : ` (${n0(a.telatHitung)} mnt x ${n0(r.pm)})`}`, n0(r.potT)], ["Kasbon / Potong Gaji", n0(r.kas)]];
+    r.kasList.forEach(k => potBody.push([{content: "   - " + (k.date ? k.date.slice(8, 10) + "/" + k.date.slice(5, 7) : "") + (k.note ? " · " + String(k.note).slice(0, 28) : ""), styles: {fontStyle: "normal", fontSize: 7.4, textColor: [90, 90, 90]}}, {content: n0(k.amt), styles: {fontSize: 7.4, textColor: [90, 90, 90]}}]));
+    if (r.kasList.length && r.kasManual && Math.abs(r.kas - r.kasAuto) >= 1) potBody.push([{content: "   (dipakai angka kasbon yang diisi Finance)", colSpan: 2, styles: {fontStyle: "italic", fontSize: 7.2, textColor: [90, 90, 90]}}]);
+    potBody.push([r.ket ? "Potongan Lain (" + String(r.ket).slice(0, 30) + ")" : "Potongan Lain", n0(r.pl)]);
+    const y2 = tbl(y0, ["POTONGAN", ""], potBody, {x: L + half + 4, w: half, split: 0.58, extra: {foot: [["Total Potongan", n0(r.pot)]], footStyles: {fillColor: [232, 240, 248], textColor: INK, fontStyle: "bold", halign: "right"}}});
     y = Math.max(y1, y2) + 4;
     // gaji bersih
     doc.setFillColor(...BLUE); doc.rect(L, y, CW, 10, "FD"); doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(...INK);
