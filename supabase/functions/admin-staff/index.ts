@@ -30,7 +30,9 @@ async function savePin(admin: any, userId: string, username: string, pin: string
 const okUser = (u: string) => /^[a-z0-9._-]{3,24}$/.test(u);
 const okPin = (p: string) => /^\d{6}$/.test(p);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-const ROLES = ["owner", "manager", "finance", "headbar", "kitchen", "gudang", "crew"];
+const ROLES = ["owner", "manager", "finance", "headbar", "kitchen", "gudang", "crew", "security", "ob"];
+// 2 Des 2026: karyawan tanpa akun login (Security, OB) boleh ditambah/diubah Finance juga.
+const NL_ROLES = ["security", "ob"];
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -77,6 +79,21 @@ Deno.serve(async (req) => {
     const { data: prof } = await admin.from("profiles").select("staff_id").eq("user_id", who.user.id).maybeSingle();
     const me = prof ? await getStaff(prof.staff_id) : undefined;
     const myRole = me && me.active !== false ? String(me.role) : "";
+    if (action === "saveNoLogin") {
+      if (!["owner", "manager", "finance"].includes(myRole)) return fail("Hanya Owner, Manager, atau Finance yang bisa menambah karyawan tanpa akun.", 403);
+      const staffId = String(body.staffId || "") || newId();
+      const prev = (await getStaff(staffId)) || {};
+      const name = String(body.name || "").trim().slice(0, 40);
+      const role = String(body.role || "");
+      const active = body.active !== false;
+      if (!name) return fail("Nama wajib diisi.");
+      if (!NL_ROLES.includes(role)) return fail("Karyawan tanpa akun hanya untuk Security atau OB.");
+      if (body.staffId && !NL_ROLES.includes(String(prev.role))) return fail("Staf ini punya akun login; ubah lewat Pengaturan → Staf.", 403);
+      const { data: link } = await admin.from("profiles").select("user_id").eq("staff_id", staffId).maybeSingle();
+      if (link) return fail("Staf ini punya akun login; ubah lewat Pengaturan → Staf.", 403);
+      await putStaff(staffId, { ...prev, name, role, active, username: "", noLogin: true, createdAt: prev.createdAt || Date.now() });
+      return json({ ok: true, staffId });
+    }
     if (!["owner", "manager"].includes(myRole)) return fail("Hanya Owner atau Manager yang bisa mengatur staf.", 403);
 
     if (action === "save") {

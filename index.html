@@ -317,7 +317,9 @@ async function sha(s) { const b = await crypto.subtle.digest("SHA-256", new Text
 let toastT;
 function toast(msg) { const t = $("#toast"); t.innerHTML = '<div class="toast" role="status">' + esc(msg) + "</div>"; clearTimeout(toastT); toastT = setTimeout(() => t.innerHTML = "", 3200); }
 
-const ROLES = {owner: "Owner", manager: "Manager", finance: "Finance", headbar: "Headbar", kitchen: "Kitchen", gudang: "Gudang", crew: "Crew"};
+const ROLES = {owner: "Owner", manager: "Manager", finance: "Finance", headbar: "Headbar", kitchen: "Kitchen", gudang: "Gudang", crew: "Crew", security: "Security", ob: "OB"};
+/* 2 Des 2026: Security & OB = karyawan tanpa akun login; ditambah Finance/Owner/Manager dari Keuangan → Gaji. */
+const NL_ROLES = ["security", "ob"];
 const AREAS = {bar: "Bar", kitchen: "Kitchen"};
 const NAV = [
   ["home", "Beranda", ["manager", "finance", "headbar", "gudang", "kitchen", "crew"]],
@@ -2365,6 +2367,7 @@ async function submitRndLog(form) {
 const ACT7 = {
   exDl: () => modalExDl(),
   pnlDl: () => modalPnlDl(),
+  staffNL: b => modalStaffNL(b.dataset.id),
   stockSnap: b => saveStockSnap(b.dataset.mo),
   rndNew: () => modalRnd(), rndEdit: b => modalRnd(b.dataset.id), rndLog: b => modalRndLog(b.dataset.id),
   rndOpen: b => { S.ui.rndId = b.dataset.id; window.scrollTo(0, 0); render(); },
@@ -3671,7 +3674,7 @@ let LAST_FILE = null;
 const FLEX_ROLES = ["manager", "finance", "headbar"];
 /* 30 Nov 2026: tim creative (crew yang masuk daftar creative atau punya shift CR) juga jam fleksibel: tanpa hitungan telat/pulang cepat dan tanpa potongan absen/telat di gaji. Lokasi absen tetap wajib di outlet. */
 const isCreativeId = sid => S.staff[sid]?.role === "crew" && ((S.settings.creative || []).includes(sid) || S.shifts.some(x => Object.values(x.plan || {}).some(p => p?.[sid] === "CR")));
-function isFlex(sid) { return FLEX_ROLES.includes(S.staff[sid]?.role) || isCreativeId(sid); }
+function isFlex(sid) { return FLEX_ROLES.includes(S.staff[sid]?.role) || NL_ROLES.includes(S.staff[sid]?.role) || isCreativeId(sid); }
 const geoAllowed = () => FLEX_ROLES.includes(S.staff[S.me]?.role) || !S.settings.geoRequired || !outletGeo() || geoInfo(GEO).ok === true;
 let TRY_LOGGED = 0;
 function logAbsenTry(reason) {
@@ -3811,7 +3814,23 @@ async function submitRecipe(form) {
   if (ok && S.view === "menu") S.ui.menuId = id;
   if (ok) { closeModal(); toast("Resep tersimpan."); }
 }
+function modalStaffNL(id) {
+  const s = id ? S.staff[id] : {role: "security"};
+  openModal(`<form data-submit="staffNL" data-id="${id || ""}" class="modal" role="dialog" aria-label="Karyawan tanpa akun"><div class="modal-h"><h2>${id ? "Ubah karyawan" : "Tambah karyawan tanpa akun"}</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
+    <p class="small muted" style="margin:0">Untuk Security dan OB: tidak perlu username dan PIN, tidak bisa masuk aplikasi. Muncul di daftar gaji; absen dan potongan tidak dihitung.</p>
+    <div class="fgrid two"><label class="f">Nama<input name="name" value="${esc(s.name || "")}" required maxlength="40"></label>
+    <label class="f">Peran<select name="role">${NL_ROLES.map(k => `<option value="${k}" ${s.role === k ? "selected" : ""}>${ROLES[k]}</option>`).join("")}</select></label>
+    ${id ? `<label class="f">Status<select name="active"><option value="1" ${s.active !== false ? "selected" : ""}>Aktif</option><option value="0" ${s.active === false ? "selected" : ""}>Nonaktif</option></select></label>` : ""}</div>
+    <div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Simpan</button></div></form>`);
+}
+async function submitStaffNL(form) {
+  const body = {action: "saveNoLogin", staffId: form.dataset.id || "", name: form.name.value.trim(), role: form.role.value, active: form.active ? form.active.value === "1" : true};
+  const btn = form.querySelector("button[type=submit]"); btn.disabled = true;
+  try { await callFn("admin-staff", body); S.db.bump("staff"); closeModal(); toast("Karyawan tersimpan. Atur gaji pokoknya di daftar gaji."); }
+  catch (e) { btn.disabled = false; toast(e.message || "Gagal menyimpan karyawan."); }
+}
 function modalStaff(id) {
+  if (id && (S.staff[id]?.noLogin || NL_ROLES.includes(S.staff[id]?.role)) && !S.staff[id]?.username) return modalStaffNL(id);
   const s = id ? S.staff[id] : {role: "crew"};
   openModal(`<form data-submit="staff" data-id="${id || ""}" class="modal" role="dialog" aria-label="Staf"><div class="modal-h"><h2>${id ? "Ubah staf" : "Tambah staf"}</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
     <div class="fgrid two"><label class="f">Nama<input id="sf-name" name="name" value="${esc(s.name || "")}" required maxlength="40"></label>
@@ -4025,7 +4044,7 @@ const fjam = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + " 
 
 /* ===== Gaji per orang ===== */
 const salaryOf = sid => S.salary[sid] || {};
-const DIVISI = {headbar: "Bar", crew: "Bar", kitchen: "Kitchen", gudang: "Gudang", finance: "Finance", manager: "Manajemen", owner: "Owner"};
+const DIVISI = {headbar: "Bar", crew: "Bar", kitchen: "Kitchen", gudang: "Gudang", finance: "Finance", manager: "Manajemen", owner: "Owner", security: "Security", ob: "OB"};
 function payRows(mo) {
   const saved = payrollOf(mo)?.people || {};
   return Object.entries(S.staff).filter(([, s]) => s.active !== false && s.role !== "owner").sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([id, s]) => {
@@ -4042,7 +4061,8 @@ function viewPayPeople(mo) {
   const rows = payRows(mo), saved = payrollOf(mo)?.people;
   const tot = k => rows.reduce((s, r) => s + r[k], 0);
   const noSal = rows.filter(r => !r.pk).length;
-  return `<section class="panel"><div class="panel-h"><h2>Gaji per orang · ${monthLabel(mo)}</h2><div class="row">${saved ? `<span class="chip ok">Tersimpan</span>` : ""}<button class="btn sm" data-act="payPdf">Unduh rekap PDF</button><button class="btn sm" data-act="slipSet">Atur slip</button><button class="btn sm" data-act="slipPdf">Unduh semua slip</button><button class="btn sm pri" data-act="payPeopleSave">Simpan ke laporan</button></div></div>
+  return `<section class="panel"><div class="panel-h"><h2>Gaji per orang · ${monthLabel(mo)}</h2><div class="row">${saved ? `<span class="chip ok">Tersimpan</span>` : ""}<button class="btn sm" data-act="payPdf">Unduh rekap PDF</button><button class="btn sm" data-act="slipSet">Atur slip</button><button class="btn sm" data-act="slipPdf">Unduh semua slip</button><button class="btn sm" data-act="staffNL">Tambah Security/OB</button><button class="btn sm pri" data-act="payPeopleSave">Simpan ke laporan</button></div></div>
+    ${(() => { const nl = Object.entries(S.staff).filter(([, s]) => NL_ROLES.includes(s.role) && !s.username).sort((a, b) => a[1].name.localeCompare(b[1].name)); return nl.length ? `<div class="row small" style="gap:6px;flex-wrap:wrap"><span class="muted">Karyawan tanpa akun:</span>${nl.map(([id, s]) => `<button class="chip" data-act="staffNL" data-id="${id}" style="cursor:pointer">${esc(s.name)} · ${ROLES[s.role]}${s.active === false ? " (nonaktif)" : ""}</button>`).join("")}</div>` : ""; })()}
     <p class="small muted" style="margin:0">Dihitung dari Jadwal shift dan absensi selfie sesuai SOP: toleransi ${tolTelat()} menit per shift, telat diakumulasi sebulan: toleransi = ${tolTelat()} menit × jumlah shift yang masuk; yang dipotong hanya kelebihannya × ${rp(potMenitDefault())}/menit. Alpha dan sakit tanpa izin dipotong per hari (izin &amp; sakit yang disetujui tidak dipotong); telat dipotong per menit dihitung. Klik nama untuk rincian harian.</p>
     ${noSal ? `<div class="alert warn"><div class="grow small"><b>${noSal} staf</b> belum punya gaji pokok. Klik nama → Atur gaji.</div></div>` : ""}
     <div class="tbl-wrap"><table class="pay-tbl"><thead><tr><th>Nama</th><th class="r">Hadir/shift</th><th class="r">Jam kerja</th><th class="r">Telat</th><th class="r">Alpha / sakit TS</th><th>Status SOP</th><th class="r">Pokok + tunj.</th><th class="r">Pot. absen/telat</th><th class="r">Lembur (jam)</th><th class="r">Bonus</th><th class="r">Kasbon</th><th class="r">Pot. lain</th><th class="r">Bersih</th></tr></thead><tbody>
@@ -5026,7 +5046,7 @@ const ACT3 = {
   stockCard: b => modalStockCard(b.dataset.id),
   auReload: () => { S.audit = null; render(); }
 };
-const SUBMIT3 = {pnlDl: submitPnlDl, exDl: submitExDl, mbSave: submitMbSave, bankAcc: submitBankAcc, bankTx: submitBankTx, asset: submitAsset};
+const SUBMIT3 = {staffNL: submitStaffNL, pnlDl: submitPnlDl, exDl: submitExDl, mbSave: submitMbSave, bankAcc: submitBankAcc, bankTx: submitBankTx, asset: submitAsset};
 document.addEventListener("change", e => {
   const el = e.target;
   if (el.matches("[data-tx-kind]")) { const o = el.selectedOptions[0], f = el.form; if (o.dataset.from !== undefined) f.from.value = o.dataset.from; if (o.dataset.to !== undefined) f.to.value = o.dataset.to; }
