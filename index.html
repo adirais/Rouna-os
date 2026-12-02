@@ -3037,19 +3037,18 @@ function pnlReport(P) {
   add("HPP Bahan Baku", null, "sub");
   add("Belanja bahan & vendor [KAS]" + pcs(h.buy), h.buy, "kas", "l");
   add("HPP opname [OPNAME]" + (h.hpp == null ? " - stok awal/akhir belum disimpan" : pcs(h.hpp)), h.hpp == null ? "-" : h.hpp, "op", "l");
+  /* nilai stok: stok akhir bulan yang disimpan (stocksnap) bila ada, kalau belum pakai stok saat dicetak */
+  const now = stockValNow(), sv = h.b ? {gudang: h.b.gudang || 0, area: h.b.area || 0, total: h.b.total || 0} : now, svL = h.b ? "akhir " + monthLabel(P.mo) : "saat dicetak";
+  add("Nilai bahan baku stok (" + svL + ")", null, "sub2");
+  add("Stok gudang", sv.gudang, "row", "l"); add("Stok area (bar + kitchen)", sv.area, "row", "l"); add("Total nilai stok", sv.total, "rowb", "l");
   const op = openPay(), byC = {}; op.forEach(x => byC[x.cat || "Lainnya"] = (byC[x.cat || "Lainnya"] || 0) + sisa(x));
-  const bbCats = ["Bahan Baku Bar", "Bahan Baku Kitchen", "Vendor Cake&Pastry"], bbUt = bbCats.reduce((s, k) => s + (byC[k] || 0), 0);
-  const otherUt = Object.entries(byC).filter(([k]) => !bbCats.includes(k));
-  add("Invoice Belum Lunas", null, "sub"); add("Invoice Bahan Baku", null, "sub2");
-  add("Bahan Baku Bar", byC["Bahan Baku Bar"] || 0, "row", "l"); add("Bahan Baku Kitchen", byC["Bahan Baku Kitchen"] || 0, "row", "l"); add("Vendor Cake & Pastry", byC["Vendor Cake&Pastry"] || 0, "row", "l");
-  if (otherUt.length) { add("Invoice Lainnya", null, "sub2"); otherUt.forEach(([k, v]) => add(catLabel(k), v, "row", "l")); }
-  const utTot = Object.values(byC).reduce((s, v) => s + v, 0); add("TOTAL HUTANG", utTot, "tot", "l");
-  const sv = stockValNow();
+  const utRows = Object.entries(byC).filter(([, v]) => v >= 1).sort((x, y) => y[1] - x[1]), utTot = utRows.reduce((s, [, v]) => s + v, 0);
+  add("Invoice Belum Lunas", null, "sub");
+  if (utRows.length) utRows.forEach(([k, v]) => add(catLabel(k), v, "row", "l")); else add("Tidak ada invoice belum lunas", null, "row", "l");
+  add("TOTAL HUTANG", utTot, "tot", "l");
   add("Posisi Net Profit (Kas + Stok - Utang)", null, "blue");
-  add("Net profit (kas)", net, "rowb", "l"); add("Nilai stok gudang", sv.gudang, "row", "l"); add("Nilai stok area (bar + kitchen)", sv.area, "row", "l");
-  add("Total nilai stok", sv.total, "rowb", "l"); add("Utang bahan baku belum lunas", -bbUt, "row", "l");
-  if (utTot - bbUt > 1) add("Utang lain belum lunas", -(utTot - bbUt), "row", "l");
-  add("NET PROFIT + STOK - UTANG", net + sv.total - utTot, "green");
+  add("Net profit (kas)", net, "rowb", "l"); add("+ Total nilai stok", sv.total, "row", "l"); if (utTot) add("- Utang belum lunas", -utTot, "row", "l");
+  add("Net profit + stok - utang", net + sv.total - utTot, "rowb", "l");
   return {R, net, net2, beban, beban2, sv, utTot};
 }
 async function submitPnlDl(form) {
