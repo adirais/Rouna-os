@@ -5075,7 +5075,7 @@ const REQ_T = {cuti: "Cuti", izin: "Izin", sakit: "Sakit", swap: "Tukar shift", 
 const REQ_ST = {menunggu_rekan: ["Menunggu rekan", "warn"], menunggu: ["Menunggu persetujuan", "warn"], disetujui: ["Disetujui", "ok"], ditolak: ["Ditolak", "crit"], ditolak_rekan: ["Ditolak rekan", "crit"], batal: ["Dibatalkan", ""]};
 const CONTRACT = {percobaan: "Masa percobaan", kontrak: "Kontrak", tetap: "Tetap", harian: "Harian / part time", magang: "Magang"};
 const LOG_CAT = ["Serah terima", "Komplain tamu", "Alat rusak", "Stok kosong", "Kebersihan", "Lainnya"];
-const PERF_K = [["sikap", "Sikap & disiplin"], ["cepat", "Kecepatan kerja"], ["kualitas", "Kualitas produk/layanan"], ["tim", "Kerja sama tim"]];
+const PERF_K = [["sikap", "Sikap & disiplin"], ["cepat", "Kecepatan kerja"], ["kualitas", "Kualitas produk/layanan"], ["tim", "Kerja sama tim"], ["inisiatif", "Inisiatif kerja"]];
 
 async function hrRpc(name, args) { const {data, error} = await SB.rpc(name, args || {}); if (error) throw new Error(error.message); return data; }
 async function hrLoad() { try { S.hrMine = await hrRpc("hr_mine"); S.hrMineAt = Date.now(); scheduleRender(); } catch (e) { console.warn("hr_mine", e); } }
@@ -5403,6 +5403,7 @@ function modalRate(id, mo) {
     <div class="small muted">Otomatis: kehadiran ${p.hadir ?? "–"} · ketepatan ${p.tepat ?? "–"} · SOP ${p.sop ?? "–"} · pelatihan ${p.latih ?? "–"} · telat ${p.a.telatHitung} mnt · alpha ${p.a.alpha}</div>
     <div class="fgrid two">${PERF_K.map(([k, l]) => `<label class="f">${l}<select name="${k}" required><option value="">Pilih</option>${[[5, "5 · Sangat baik"], [4, "4 · Baik"], [3, "3 · Cukup"], [2, "2 · Kurang"], [1, "1 · Sangat kurang"]].map(([v, t]) => `<option value="${v}" ${+m[k] === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`).join("")}
     <label class="f" style="grid-column:1/-1">Catatan untuk staf<textarea name="note" rows="3" maxlength="400" placeholder="Apa yang sudah baik, apa yang perlu ditingkatkan">${esc(m.note || "")}</textarea></label></div>
+    <p class="small muted" style="margin:0"><b>Inisiatif kerja</b>: bergerak tanpa harus disuruh, misalnya merapikan area, membantu divisi lain saat ramai, melapor dan menyelesaikan masalah, atau mengusulkan perbaikan.</p>
     <p class="small muted" style="margin:0">Staf bisa membaca nilai dan catatan ini.</p>
     <div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Simpan nilai</button></div></form>`);
 }
