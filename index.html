@@ -3483,7 +3483,7 @@ function viewVoucher() {
   const mo = today().slice(0, 7), q = voucherQuota(), canLog = ["manager", "finance", "headbar"].includes(role());
   const used = voucherUsed(mo, S.me), left = q - used;
   const mineBar = `<div class="hb"><span>Terpakai <span class="num">${rp(used)}</span> dari <span class="num">${rp(q)}</span></span><b class="num" style="color:${left <= 0 ? "var(--crit)" : left < q * .2 ? "var(--warn)" : "inherit"}">Sisa ${rp(Math.max(0, left))}</b><div class="bar ${left < q * .2 ? "low" : ""}"><i style="width:${Math.min(100, used / q * 100)}%"></i></div></div>`;
-  if (!canLog) return `<section class="panel"><div class="panel-h"><h2>Voucher bulan ini</h2><span class="chip">${BLN[+mo.slice(5) - 1]} ${mo.slice(0, 4)}</span></div>${mineBar}<p class="small muted" style="margin:0">Voucher ${rp(q)} per bulan, bebas dipakai untuk menu apa saja. Saldo direset setiap tanggal 1.</p></section>`;
+  if (!canLog) return `<section class="panel"><div class="panel-h"><h2>Voucher bulan ini</h2><span class="chip">${BLN[+mo.slice(5) - 1]} ${mo.slice(0, 4)}</span></div>${mineBar}<p class="small muted" style="margin:0">Voucher ${rp(q)} per bulan, bebas dipakai untuk menu apa saja. Saldo direset setiap tanggal 1.</p><div><button class="btn sm" data-act="voucherHist" data-id="${S.me}" data-mo="${mo}">Lihat riwayat pemakaian</button></div></section>`;
   const staff = Object.entries(S.staff).filter(([, s]) => s.active !== false).sort((a, b) => a[1].name.localeCompare(b[1].name));
   const ent = voucherEntries(mo), total = ent.reduce((s, r) => s + (+r.amt || 0), 0);
   const ols = S.daily.filter(d => d.date.startsWith(mo)).reduce((s, d) => s + (d.discounts || []).filter(x => /compliment|employee|staff|karyawan|allowance/i.test(x.code + " " + x.name)).reduce((a, x) => a + x.amt, 0), 0);
@@ -3494,9 +3494,25 @@ function viewVoucher() {
       <div class="kpi"><span class="eyebrow">Compliment di Olsera</span><span class="v">${olsDays.length ? rpk(ols) : "-"}</span><span class="small muted">${olsDays.length ? olsDays.length + " hari laporan" : "belum ada laporan"}</span></div></div>
     ${olsDays.length && Math.abs(gap) >= 1000 ? `<div class="alert ${gap > 0 ? "warn" : "acc"}"><div class="grow">${gap > 0 ? `<b>${rp(gap)}</b> compliment di Olsera belum dicatat atas nama karyawan pada hari yang sudah ada laporannya.` : `Catatan voucher ${rp(-gap)} lebih besar dari compliment di Olsera. Cek tanggal atau nominalnya.`}</div></div>` : ""}
     <div class="tbl-wrap"><table><thead><tr><th>Nama</th><th class="r">Terpakai</th><th class="r">Sisa</th><th style="min-width:110px"></th></tr></thead><tbody>
-    ${staff.map(([id, s]) => { const u = voucherUsed(mo, id), l = q - u; return `<tr><td>${esc(s.name)}<span class="sub">${ROLES[s.role]}</span></td><td class="r num">${rp(u)}</td><td class="r num" style="color:${l <= 0 ? "var(--crit)" : l < q * .2 ? "var(--warn)" : "inherit"}">${rp(Math.max(0, l))}</td><td><div class="bar ${l < q * .2 ? "low" : ""}"><i style="width:${Math.min(100, u / q * 100)}%"></i></div></td></tr>`; }).join("")}</tbody></table></div>
+    ${staff.map(([id, s]) => { const u = voucherUsed(mo, id), l = q - u; return `<tr><td><button class="linkbtn" data-act="voucherHist" data-id="${id}" data-mo="${mo}" title="Lihat riwayat pemakaian"><b>${esc(s.name)}</b></button><span class="sub">${ROLES[s.role]}</span></td><td class="r num">${rp(u)}</td><td class="r num" style="color:${l <= 0 ? "var(--crit)" : l < q * .2 ? "var(--warn)" : "inherit"}">${rp(Math.max(0, l))}</td><td><div class="bar ${l < q * .2 ? "low" : ""}"><i style="width:${Math.min(100, u / q * 100)}%"></i></div></td></tr>`; }).join("")}</tbody></table></div><p class="small muted" style="margin:0">Klik nama karyawan untuk melihat riwayat pemakaiannya per bulan.</p>
     ${ent.length ? `<details><summary class="small" style="cursor:pointer;font-weight:600">Riwayat pemakaian (${ent.length})</summary><div class="list">${ent.slice(0, 80).map(r => `<div class="li"><div class="grow"><b>${esc(S.staff[r.staffId]?.name || "Staf dihapus")}</b><span class="sub small muted">${fdate(r.date)}${r.note ? " · " + esc(r.note) : ""} · dicatat ${esc(S.staff[r.by]?.name || "-")}</span></div><span class="num">${rp(r.amt)}</span>${isMgr() || canFin() ? `<button class="btn sm ghost" data-act="voucherVoid" data-id="${r.id}" aria-label="Batalkan catatan">✕</button>` : ""}</div>`).join("")}</div></details>` : `<div class="small muted">Belum ada pemakaian voucher bulan ini.</div>`}
   </section>`;
+}
+/* 14 Des 2026: klik nama karyawan di Voucher karyawan -> riwayat pemakaian per bulan. Crew hanya bisa melihat riwayatnya sendiri. */
+function modalVoucherHist(sid, mo) {
+  const canLog = ["manager", "finance", "headbar"].includes(role()) || isMgr() || canFin();
+  if (!canLog && sid !== S.me) return toast("Kamu hanya bisa melihat riwayat voucher sendiri.");
+  const months = [...new Set([today().slice(0, 7), ...S.vouchers.map(v => v.month).filter(m => voucherEntries(m).some(r => r.staffId === sid))])].sort().reverse();
+  mo = mo || months[0];
+  const q = voucherQuota(), ent = voucherEntries(mo).filter(r => r.staffId === sid), used = ent.reduce((a, r) => a + (+r.amt || 0), 0), left = q - used;
+  const all = S.vouchers.flatMap(v => voucherEntries(v.month)).filter(r => r.staffId === sid), allSum = all.reduce((a, r) => a + (+r.amt || 0), 0);
+  const nm = S.staff[sid]?.name || "Staf";
+  openModal(`<div class="modal" role="dialog" aria-label="Riwayat voucher"><div class="modal-h"><h2>Voucher · ${esc(nm)}</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap">${months.map(m => `<button class="btn sm ${m === mo ? "pri" : ""}" data-act="voucherHist" data-id="${sid}" data-mo="${m}" aria-pressed="${m === mo}">${BLN[+m.slice(5) - 1]} ${m.slice(0, 4)}</button>`).join("")}</div>
+    <div class="hb"><span>Terpakai <span class="num">${rp(used)}</span> dari <span class="num">${rp(q)}</span> · ${ent.length} kali</span><b class="num" style="color:${left <= 0 ? "var(--crit)" : left < q * .2 ? "var(--warn)" : "inherit"}">Sisa ${rp(Math.max(0, left))}</b><div class="bar ${left < q * .2 ? "low" : ""}"><i style="width:${Math.min(100, used / q * 100)}%"></i></div></div>
+    ${ent.length ? `<div class="list">${ent.map(r => `<div class="li"><div class="grow"><b>${fdate(r.date)}</b><span class="sub small muted">${r.note ? esc(r.note) + " · " : ""}dicatat ${esc(S.staff[r.by]?.name || "-")}</span></div><span class="num">${rp(r.amt)}</span>${isMgr() || canFin() ? `<button class="btn sm ghost" data-act="voucherVoid" data-id="${r.id}" aria-label="Batalkan catatan">✕</button>` : ""}</div>`).join("")}</div>` : `<div class="small muted">Belum ada pemakaian voucher di bulan ini.</div>`}
+    <p class="small muted" style="margin:0">Total sejak awal pencatatan: <b class="num">${rp(allSum)}</b> dalam ${all.length} kali pemakaian.</p>
+    <div class="foot"><button type="button" class="btn" data-act="close">Tutup</button></div></div>`);
 }
 function modalVoucher() {
   const staff = Object.entries(S.staff).filter(([, s]) => s.active !== false).sort((a, b) => a[1].name.localeCompare(b[1].name));
@@ -5631,6 +5647,7 @@ const ACT = {
   menuCsv: () => exportMenu(),
   goSet: b => { S.ui.setTab = b.dataset.v; S.view = "setting"; lsSet("runa_view", "setting"); window.scrollTo(0, 0); render(); },
   guideToggle: () => { const k = "runa_guide_" + S.me; lsSet(k, lsGet(k) === "open" ? "min" : "open"); render(); }, guideToggleOld: () => { const k = "runa_guide_" + S.me; lsSet(k, lsGet(k) === "min" ? null : "min"); render(); },
+  voucherHist: b => modalVoucherHist(b.dataset.id, b.dataset.mo),
   voucherVoid: b => { const v = S.vouchers.find(x => x.rec?.[b.dataset.id]); if (!v) return; const r = v.rec[b.dataset.id];
     confirmBox("Batalkan catatan voucher?", `${S.staff[r.staffId]?.name || "Staf"} · ${rp(r.amt)} · ${fdate(r.date)}. Saldo dikembalikan; catatan tetap tersimpan sebagai dibatalkan.`, "Batalkan", async () => { await guard(() => S.db.doc("voucher/" + v.month).update({rec: {[b.dataset.id]: {void: true, voidBy: S.me, voidAt: Date.now()}}})); }); },
   item: b => S.items[b.dataset.id]?.prep ? modalPrep(b.dataset.id) : modalItem(b.dataset.id),
