@@ -5085,6 +5085,8 @@ document.addEventListener("change", e => {
 const HR_APPROVER = ["owner", "manager", "headbar", "finance"];
 const isHrApprover = () => HR_APPROVER.includes(realRole());
 const isHrAdmin = () => ["owner", "manager", "finance"].includes(realRole());
+/* 27 Des 2026: Owner/Finance boleh membatalkan penolakan pengajuan (wajib alasan) */
+const canReopen = () => ["owner", "finance"].includes(realRole());
 const canTrainEdit = () => ["owner", "manager", "finance"].includes(realRole());
 const canLog = () => ["owner", "manager", "headbar", "finance"].includes(realRole());
 const REQ_T = {cuti: "Cuti", izin: "Izin", sakit: "Sakit", swap: "Tukar shift", lembur: "Lembur", koreksi: "Koreksi absen", ganti: "Ganti jam shift"};
@@ -5241,8 +5243,10 @@ function reqRow(r, mode) {
     : `<button class="btn sm pri" data-act="hrDecide" data-id="${r.id}" data-ok="1">Setujui</button><button class="btn sm ghost" data-act="hrReject" data-id="${r.id}">Tolak</button>`;
   else if (mode === "partner") btn = `<button class="btn sm pri" data-act="hrPartner" data-id="${r.id}" data-ok="1">Terima</button><button class="btn sm ghost" data-act="hrPartner" data-id="${r.id}" data-ok="0">Tolak</button>`;
   else if (mode === "mine" && ["menunggu", "menunggu_rekan"].includes(r.status)) btn = `<button class="btn sm ghost" data-act="hrCancel" data-id="${r.id}">Batalkan</button>`;
+  else if (mode === "hist" && r.status === "ditolak" && canReopen()) btn = `<button class="btn sm" data-act="hrReopen" data-id="${r.id}">Batalkan penolakan</button>`;
   const dec = r.decidedBy ? `<span class="sub small muted">${r.status === "batal" ? "" : "Oleh " + esc(sName(r.decidedBy)) + " · "}${fdt(r.decidedAt)}${r.code ? " · jadwal " + r.code : ""}${r.note ? " · " + esc(r.note) : ""}</span>` : "";
-  return `<div class="li" style="align-items:flex-start;flex-wrap:wrap"><div class="grow" style="min-width:200px">${who}<b>${REQ_T[r.type]}</b> ${stChip(r)}<span class="sub small">${reqWhen(r)}</span>${partner}${kor}${r.reason ? `<span class="sub small muted">${esc(r.reason)}</span>` : ""}${dec}${photo}</div><div class="row" style="gap:6px">${btn}</div></div>`;
+  const reo = (r.reopen || []).map(x => `<span class="sub small" style="color:var(--warn)">Penolakan ${x.prevBy ? "oleh " + esc(sName(x.prevBy)) : ""}${x.prevNote ? " (" + esc(x.prevNote) + ")" : ""} dibatalkan ${esc(sName(x.by))} · ${fdt(x.at)}: ${esc(x.reason)}</span>`).join("");
+  return `<div class="li" style="align-items:flex-start;flex-wrap:wrap"><div class="grow" style="min-width:200px">${who}<b>${REQ_T[r.type]}</b> ${stChip(r)}<span class="sub small">${reqWhen(r)}</span>${partner}${kor}${r.reason ? `<span class="sub small muted">${esc(r.reason)}</span>` : ""}${dec}${reo}${photo}</div><div class="row" style="gap:6px">${btn}</div></div>`;
 }
 function swapPreview(r) { const days = [r.from, r.date2].filter(Boolean); return days.map(d => { const a = planOf(d)[r.sid] || "–", b = planOf(d)[r.partner] || "–"; return `${fdate(d)} ${esc(a)} ⇄ ${esc(b)}`; }).join("; "); }
 function viewRequests() {
@@ -5333,6 +5337,26 @@ async function submitHrReq(f) {
     await hrRpc("hr_request", {p});
     closeModal(); toast(k === "swap" ? "Terkirim ke rekan. Setelah diterima, tinggal menunggu persetujuan." : "Pengajuan terkirim."); S.ui.absTab = "aju"; await hrLoad();
   } catch (e) { b.disabled = false; toast(e.message); }
+}
+function modalReopen(id) {
+  const r = allReqs().find(x => x.id === id); if (!r) return toast("Pengajuan tidak ditemukan.");
+  const self = r.sid === S.me;
+  const opts = self ? "" : r.type === "izin" ? `<option value="I">Langsung setujui · dicover</option><option value="IX">Langsung setujui · tidak dicover</option>` : `<option value="${r.type === "sakit" ? "SK" : "ok"}">Langsung setujui</option>`;
+  openModal(`<form data-submit="hrReopen" data-id="${id}" class="modal" role="dialog" aria-label="Batalkan penolakan"><div class="modal-h"><h2>Batalkan penolakan</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
+    <div class="small"><b>${esc(sName(r.sid))}</b> · ${REQ_T[r.type]} ${reqWhen(r)}${r.reason ? `<div class="muted">${esc(r.reason)}</div>` : ""}<div class="muted">Ditolak ${r.decidedBy ? "oleh " + esc(sName(r.decidedBy)) : ""}${r.decidedAt ? " · " + fdt(r.decidedAt) : ""}${r.note ? ": " + esc(r.note) : ""}</div></div>
+    <label class="f">Alasan pembatalan penolakan (tercatat dan dibaca tim)<textarea name="reason" rows="3" maxlength="200" required minlength="3" placeholder="mis. sakit disertai surat dokter, sesuai aturan tidak dihitung alpha"></textarea></label>
+    <label class="f">Setelah dibatalkan<select name="next"><option value="">Kembalikan ke "menunggu persetujuan"</option>${opts}</select></label>
+    <div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Batalkan penolakan</button></div></form>`);
+}
+async function submitReopen(f) {
+  const id = f.dataset.id, reason = f.reason.value.trim(), next = f.next.value;
+  if (reason.length < 3) return toast("Tulis alasan pembatalan penolakan.");
+  try {
+    await hrRpc("hr_reopen", {p_id: id, p_reason: reason});
+    if (next) { await hrRpc("hr_decide", {p_id: id, p_ok: true, p_note: "", p_code: next === "ok" ? null : next}); toast("Penolakan dibatalkan dan pengajuan disetujui."); }
+    else toast("Penolakan dibatalkan. Pengajuan kembali menunggu persetujuan.");
+    closeModal(); S.db.bump?.("requests"); S.db.bump?.("shift"); S.db.bump?.("attendance"); await hrLoad();
+  } catch (e) { toast(e.message); }
 }
 async function hrDecide(id, ok, note, code) {
   try { await hrRpc("hr_decide", {p_id: id, p_ok: ok, p_note: note || "", p_code: code || null}); toast(ok ? "Disetujui. Jadwal/absen diperbarui." : "Pengajuan ditolak."); closeModal(); S.db.bump?.("requests"); S.db.bump?.("shift"); S.db.bump?.("attendance"); await hrLoad(); }
@@ -5523,6 +5547,7 @@ function laborPanel(mo) {
 const ACT4 = {
   hrTab: b => { S.view = "absen"; S.ui.absTab = b.dataset.v; render(); window.scrollTo(0, 0); },
   hrReq: b => modalReq(b.dataset.k),
+  hrReopen: b => modalReopen(b.dataset.id),
   hrDecide: b => { b.disabled = true; hrDecide(b.dataset.id, b.dataset.ok === "1", "", b.dataset.code || null); },
   hrReject: b => openModal(`<form data-submit="hrReject" data-id="${b.dataset.id}" class="modal" role="dialog" aria-label="Tolak pengajuan"><div class="modal-h"><h2>Tolak pengajuan</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
     <label class="f">Alasan (dibaca staf)<input name="note" maxlength="200" required></label><div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Tolak</button></div></form>`),
@@ -5536,7 +5561,7 @@ const ACT4 = {
   logDay: b => { const n = addDays(S.ui.logDate || today(), +b.dataset.v); S.ui.logDate = n > today() ? today() : n; render(); },
   logDone: async b => { b.disabled = true; await guard(() => mergeDoc("logbook/" + b.dataset.date, {list: {[b.dataset.id]: {done: Date.now(), doneBy: S.me}}}, {date: b.dataset.date})); },
 };
-const SUBMIT4 = {hrReq: submitHrReq, hrReject: f => hrDecide(f.dataset.id, false, f.note.value.trim()), hrProfile: submitHrProfile, hrRate: submitRate, hrQuiz: submitQuiz, hrQuizEdit: submitQuizEdit, logAdd: submitLog};
+const SUBMIT4 = {hrReopen: submitReopen, hrReq: submitHrReq, hrReject: f => hrDecide(f.dataset.id, false, f.note.value.trim()), hrProfile: submitHrProfile, hrRate: submitRate, hrQuiz: submitQuiz, hrQuizEdit: submitQuizEdit, logAdd: submitLog};
 document.addEventListener("change", e => {
   const el = e.target;
   if (el.dataset?.train) guard(() => mergeDoc("docs/" + el.dataset.train, {train: el.checked}, {}));
