@@ -3968,7 +3968,7 @@ function viewShift() {
       ${staff.map(([id, s]) => `<tr class="${id === S.me ? "me" : ""}"><td><b>${esc(s.name)}</b><span class="sub">${ROLES[s.role]}</span></td>${days.map(d => `<td class="c">${cell(d, id)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="8" class="muted">Belum ada staf. Tambah di Pengaturan → Staf.</td></tr>`}
       <tr><td class="small muted">Masuk</td>${days.map(d => `<td class="c small muted num">${count(d) || ""}</td>`).join("")}</tr></tbody></table></div>
     <div class="row small muted">${shiftDefs().map(d => `<span><b>${d.k}</b> ${esc(d.n)} ${d.s}–${d.e}</span>`).join("")}</div>
-    <div class="row small muted">${Object.entries(LEAVE).map(([k, v]) => `<span><b>${k}</b> ${v[0]}${v[1] ? " (dipotong)" : ""}</span>`).join("")}<span>Toleransi telat ${tolTelat()} menit/shift</span><span>Staf lain yang masuk shift biasa di hari GC tetap dihitung telat sesuai jam shift-nya</span></div></section>`;
+    <div class="row small muted">${Object.entries(LEAVE).map(([k, v]) => `<span><b>${k}</b> ${v[0]}${v[1] ? " (dipotong)" : ""}</span>`).join("")}<span>Toleransi telat ${tolTelat()} menit/shift</span></div></section>`;
 }
 async function saveShift(date, sid, k) {
   const mo = date.slice(0, 7);
@@ -3995,6 +3995,13 @@ async function undoCopyWeek() {
   if (ok) { S.ui.copyUndo = null; toast("Salin jadwal dibatalkan, jadwal kembali seperti sebelumnya."); render(); }
 }
 /* rekap absensi satu staf dalam sebulan, sesuai SOP: toleransi 5 menit/shift, akumulasi bulanan */
+/* 28 Des 2026: menit telat yang ditetapkan Owner/Finance lewat absen manual mengalahkan hitungan otomatis (juga di hari GC).
+   Sumber: field lateSet; untuk data lama dibaca dari alasan koreksi "Telat N menit". */
+function lateOverride(rec) {
+  if (!rec) return null; if (rec.lateSet !== undefined && rec.lateSet !== null && rec.lateSet !== "") return Math.max(0, Math.round(+rec.lateSet) || 0);
+  const e = rec.edit; if (!e || !["owner", "finance"].includes(S.staff[e.by]?.role)) return null;
+  const m = /telat\s+(\d+)\s*(menit|mnt)/i.exec(e.reason || ""); return m ? +m[1] : null;
+}
 function attStats(mo, sid) {
   const last = mo === today().slice(0, 7) ? today() : mo + "-" + pad(daysInMonth(mo)), tol = tolTelat();
   const g = {jadwal: 0, masuk: 0, hadir: 0, alpha: 0, sakitTS: 0, izinTC: 0, izin: 0, cuti: 0, sakit: 0, libur: 0, tanpaJadwal: 0, jam: 0, telat: 0, telatMin: 0, telatHitung: 0, pulangCepat: 0, lupaOut: 0, days: []};
@@ -4006,7 +4013,10 @@ function attStats(mo, sid) {
     if (k === "GC") {
       /* 28 Des 2026: kode GC per staf. Hadir dihitung masuk tanpa telat/pulang cepat; tidak masuk tidak dihitung alfa. */
       row.cat = rec?.in ? "hadir" : "gc"; g.gc = (g.gc || 0) + 1;
-      if (rec?.in) { g.jadwal++; g.masuk++; row.status = "Hadir · general cleaning (tidak dihitung telat)" + (!rec.out && ds < today() ? " · lupa check-out" : ""); }
+      if (rec?.in) { g.jadwal++; g.masuk++; const ov = lateOverride(rec);
+        if (ov) { row.late = ov; g.telatMin += ov; if (ov > tol) { g.telat++; row.cat = "telat"; } row.status = `General cleaning · telat ${ov} mnt (absen manual)`; }
+        else row.status = "Hadir · general cleaning (tidak dihitung telat)";
+        if (!rec.out && ds < today()) row.status += " · lupa check-out"; }
       else row.status = "General cleaning · tidak masuk (tidak dihitung alfa)";
     } else if (LEAVE[k]) {
       row.status = LEAVE[k][0]; row.cat = k === "L" ? "libur" : k === "C" ? "cuti" : k === "SK" || k === "SX" ? "sakit" : k === "A" ? "alpa" : "izin";
@@ -4026,11 +4036,12 @@ function attStats(mo, sid) {
       const st = new Date(ds + "T" + def.s + ":00").getTime(); let en = new Date(ds + "T" + def.e + ":00").getTime(); if (en <= st) en += 864e5;
       row.late = Math.max(0, Math.round((rec.in.ts - st) / 6e4));
       /* 6 Nov 2026: masuk >3 jam dari jadwal hampir pasti tukar shift yang belum dicatat. Tidak dipotong; ditandai untuk dicek. */
-      if (row.late > 180 || (st - rec.in.ts) / 6e4 > 180) { g.cekJadwal = (g.cekJadwal || 0) + 1; row.late = 0; row.cat = "cek"; row.status = `Masuk ${ftime(rec.in.ts)}, jauh dari jadwal ${def.s}. Cek tukar shift (tidak dipotong)`; if (!rec.out && ds < today()) row.status += " · lupa check-out"; g.days.push(row); continue; }
+      if (lateOverride(rec) === null && (row.late > 180 || (st - rec.in.ts) / 6e4 > 180)) { g.cekJadwal = (g.cekJadwal || 0) + 1; row.late = 0; row.cat = "cek"; row.status = `Masuk ${ftime(rec.in.ts)}, jauh dari jadwal ${def.s}. Cek tukar shift (tidak dipotong)`; if (!rec.out && ds < today()) row.status += " · lupa check-out"; g.days.push(row); continue; }
+      const ov = lateOverride(rec); if (ov !== null) { row.late = ov; row.manualLate = true; }
       g.telatMin += row.late; if (row.late > tol) g.telat++;
       if (rec.out) { row.early = Math.max(0, Math.round((en - rec.out.ts) / 6e4)); if (row.early > 0) g.pulangCepat += row.early; }
       if (row.late > tol) row.cat = "telat";
-      row.status = row.late > tol ? `Telat ${row.late} mnt` : "Tepat waktu"; if (!rec.out && ds < today()) row.status += " · lupa check-out";
+      row.status = (row.late > tol ? `Telat ${row.late} mnt` : "Tepat waktu") + (row.manualLate ? " (absen manual)" : ""); if (!rec.out && ds < today()) row.status += " · lupa check-out";
     }
     g.days.push(row);
   }
@@ -5781,13 +5792,14 @@ function modalAttEdit(sid, date) {
   openModal(`<form data-submit="attEdit" data-sid="${sid}" class="modal" role="dialog" aria-label="Koreksi absen"><div class="modal-h"><h2>Koreksi absen · ${esc(S.staff[sid]?.name || "-")}</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
     <div class="fgrid two"><label class="f" style="grid-column:1/-1">Tanggal<input type="date" name="date" value="${esc(date || today())}" max="${today()}" ${date ? "readonly" : ""} required></label>
     <label class="f">Jam masuk<input type="time" name="tin" value="${hhmm(r?.in?.ts)}"></label><label class="f">Jam pulang<input type="time" name="tout" value="${hhmm(r?.out?.ts)}"></label>
+    <label class="f" style="grid-column:1/-1">Telat dihitung (menit)<input type="number" name="late" min="0" step="1" value="${r?.lateSet ?? ""}" placeholder="kosong = otomatis dari jadwal"><span class="small muted">Isi untuk menetapkan telat sendiri, termasuk di hari GC. Isi 0 = tidak telat.</span></label>
     <label class="f" style="grid-column:1/-1">Alasan koreksi<input name="reason" maxlength="160" required placeholder="mis. lupa absen pulang, HP mati, salah tekan"></label></div>
     <p class="small muted" style="margin:0">${k ? "Jadwal hari itu: " + esc(shiftLabel(k)) + ". " : ""}Jam pulang lebih kecil dari jam masuk dihitung hari berikutnya (shift malam). Kosongkan keduanya untuk menghapus absen hari itu. Foto selfie dan lokasi asli tetap disimpan; koreksi tercatat atas namamu.</p>
     <div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Simpan koreksi</button></div></form>`);
 }
 async function submitAttEdit(f) {
   if (!canEditAtt()) return toast("Hanya Owner dan Finance yang bisa mengoreksi absen.");
-  const sid = f.dataset.sid, date = f.date.value, ti = f.tin.value, to = f.tout.value, reason = f.reason.value.trim();
+  const sid = f.dataset.sid, date = f.date.value, ti = f.tin.value, to = f.tout.value, reason = f.reason.value.trim(), lateSet = f.late.value === "" ? null : Math.max(0, Math.round(+f.late.value) || 0);
   if (!date || date > today()) return toast("Tanggal tidak valid.");
   if (!ti && to) return toast("Isi jam masuk dulu.");
   const prev = attRec(sid, date), edit = {by: S.me, at: Date.now(), reason, prevIn: prev?.in?.ts || null, prevOut: prev?.out?.ts || null};
@@ -5795,7 +5807,7 @@ async function submitAttEdit(f) {
   if (ti) {
     const tin = new Date(date + "T" + ti + ":00").getTime(); let tout = to ? new Date(date + "T" + to + ":00").getTime() : null;
     if (tout != null && tout <= tin) tout += 864e5;
-    rec = {in: {...(prev?.in || {}), ts: tin, ...(prev?.in ? {} : {manual: true})}, out: tout != null ? {...(prev?.out || {}), ts: tout, ...(prev?.out ? {} : {manual: true})} : null, edit};
+    rec = {in: {...(prev?.in || {}), ts: tin, ...(prev?.in ? {} : {manual: true})}, out: tout != null ? {...(prev?.out || {}), ts: tout, ...(prev?.out ? {} : {manual: true})} : null, edit, lateSet};
   } else if (!prev) return toast("Belum ada absen di tanggal itu.");
   else rec = {in: null, out: null, edit};
   if (await guard(() => mergeDoc("attendance/" + date, {rec: {[sid]: rec}}, {date}))) { closeModal(); toast(ti ? "Absen dikoreksi." : "Absen hari itu dihapus."); }
