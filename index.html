@@ -3948,7 +3948,7 @@ const tolTelat = () => S.settings.tolTelat != null ? +S.settings.tolTelat : 5;
 const potMenitDefault = () => +S.settings.potMenit || 0;
 const lemburDefault = () => S.settings.lemburJam != null && S.settings.lemburJam !== "" ? +S.settings.lemburJam : 15000;
 const planOf = date => S.shifts.find(x => x.month === date.slice(0, 7))?.plan?.[date] || {};
-/* 28 Des 2026: hari General Cleaning. Jam masuk/pulang bergeser untuk semua tim, jadi hari itu tidak dihitung telat atau pulang cepat. Ditandai di Jadwal shift. */
+/* 28 Des 2026: tanda GC per tanggal tidak lagi membebaskan semua staf; yang dibebaskan hanya staf berkode GC di jadwal. Dibiarkan untuk data lama. */
 const gcOf = date => { const v = S.shifts.find(x => x.month === date.slice(0, 7))?.gc?.[date]; return v && v.on !== false ? v : null; };
 function shiftLabel(k) { if (LEAVE[k]) return LEAVE[k][0]; const d = shiftDef(k); return d ? `${d.n} ${d.s}–${d.e}` : ""; }
 function shCls(k) { if (!k) return "sh-x"; if (k === "SX" || k === "IX" || k === "A") return "sh-SX"; if (LEAVE[k]) return k === "L" || k === "GC" ? "sh-L" : "sh-C"; const c = k[0]; return c === "K" ? "sh-S" : c === "R" ? "sh-M" : "sh-P"; }
@@ -3966,10 +3966,9 @@ function viewShift() {
       ${edit ? `<button class="btn sm" data-act="copyWeek">Salin minggu lalu</button>${S.ui.copyUndo?.ws === ws ? `<button class="btn sm" data-act="undoCopyWeek">Batalkan salin</button>` : ""}` : ""}</div>
     <div class="tbl-wrap"><table class="shift-tbl"><thead><tr><th>Staf</th>${days.map(d => `<th class="c ${d === today() ? "today" : ""}">${fdate(d).split(",")[0]}<span class="sub">${+d.slice(8)}</span></th>`).join("")}</tr></thead><tbody>
       ${staff.map(([id, s]) => `<tr class="${id === S.me ? "me" : ""}"><td><b>${esc(s.name)}</b><span class="sub">${ROLES[s.role]}</span></td>${days.map(d => `<td class="c">${cell(d, id)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="8" class="muted">Belum ada staf. Tambah di Pengaturan → Staf.</td></tr>`}
-      <tr><td class="small muted">Masuk</td>${days.map(d => `<td class="c small muted num">${count(d) || ""}</td>`).join("")}</tr>
-      <tr><td class="small"><b>General cleaning</b><span class="sub">semua staf · tidak dihitung alfa/telat</span></td>${days.map(d => { const g = gcOf(d); return `<td class="c">${edit ? `<button class="btn sm ${g ? "pri" : "ghost"}" data-act="gcDay" data-v="${d}" aria-pressed="${!!g}" title="${g ? "Hapus tanda general cleaning" + (g.note ? ": " + esc(g.note) : "") : "Tandai general cleaning"}">GC</button>` : g ? `<span class="chip acc" title="${esc(g.note || "")}">GC</span>` : ""}</td>`; }).join("")}</tr></tbody></table></div>
+      <tr><td class="small muted">Masuk</td>${days.map(d => `<td class="c small muted num">${count(d) || ""}</td>`).join("")}</tr></tbody></table></div>
     <div class="row small muted">${shiftDefs().map(d => `<span><b>${d.k}</b> ${esc(d.n)} ${d.s}–${d.e}</span>`).join("")}</div>
-    <div class="row small muted">${Object.entries(LEAVE).map(([k, v]) => `<span><b>${k}</b> ${v[0]}${v[1] ? " (dipotong)" : ""}</span>`).join("")}<span>Toleransi telat ${tolTelat()} menit/shift</span><span>Tombol <b>GC</b> di baris bawah berlaku untuk semua staf di tanggal itu</span></div></section>`;
+    <div class="row small muted">${Object.entries(LEAVE).map(([k, v]) => `<span><b>${k}</b> ${v[0]}${v[1] ? " (dipotong)" : ""}</span>`).join("")}<span>Toleransi telat ${tolTelat()} menit/shift</span><span>Staf lain yang masuk shift biasa di hari GC tetap dihitung telat sesuai jam shift-nya</span></div></section>`;
 }
 async function saveShift(date, sid, k) {
   const mo = date.slice(0, 7);
@@ -4019,12 +4018,10 @@ function attStats(mo, sid) {
     } else if (!rec?.in && lr) {
       g.menunggu = (g.menunggu || 0) + 1; row.cat = lr.type === "sakit" ? "sakit" : lr.type === "cuti" ? "cuti" : "izin"; row.status = `${lr.type === "sakit" ? "Sakit" : lr.type === "cuti" ? "Cuti" : "Izin"} menunggu persetujuan (tidak dihitung alpha)`;
     } else if (!rec?.in) {
-      if (gcOf(ds) && ds !== today()) { row.status = "General cleaning · tidak masuk (tidak dihitung alfa)"; row.cat = "gc"; g.gc = (g.gc || 0) + 1; }
-      else if (ds === today()) { row.status = "Belum absen"; row.cat = "belum"; } else { g.jadwal++; g.alpha++; row.status = "Alpa"; row.cat = "alpa"; (g.alphaDates ||= []).push(ds); }
+      if (ds === today()) { row.status = "Belum absen"; row.cat = "belum"; } else { g.jadwal++; g.alpha++; row.status = "Alpa"; row.cat = "alpa"; (g.alphaDates ||= []).push(ds); }
     } else {
       g.jadwal++; g.masuk++;
       row.cat = "hadir";
-      if (gcOf(ds)) { g.gc = (g.gc || 0) + 1; row.gc = true; row.status = "Hadir · general cleaning (tidak dihitung telat)" + (gcOf(ds).note ? " · " + gcOf(ds).note : "") + (!rec.out && ds < today() ? " · lupa check-out" : ""); g.days.push(row); continue; }
       if (isFlex(sid)) { g.flex = true; row.status = "Hadir (jam fleksibel)" + (!rec.out && ds < today() ? " · lupa check-out" : ""); g.days.push(row); continue; }
       const st = new Date(ds + "T" + def.s + ":00").getTime(); let en = new Date(ds + "T" + def.e + ":00").getTime(); if (en <= st) en += 864e5;
       row.late = Math.max(0, Math.round((rec.in.ts - st) / 6e4));
