@@ -3948,6 +3948,8 @@ const tolTelat = () => S.settings.tolTelat != null ? +S.settings.tolTelat : 5;
 const potMenitDefault = () => +S.settings.potMenit || 0;
 const lemburDefault = () => S.settings.lemburJam != null && S.settings.lemburJam !== "" ? +S.settings.lemburJam : 15000;
 const planOf = date => S.shifts.find(x => x.month === date.slice(0, 7))?.plan?.[date] || {};
+/* 28 Des 2026: hari General Cleaning. Jam masuk/pulang bergeser untuk semua tim, jadi hari itu tidak dihitung telat atau pulang cepat. Ditandai di Jadwal shift. */
+const gcOf = date => { const v = S.shifts.find(x => x.month === date.slice(0, 7))?.gc?.[date]; return v && v.on !== false ? v : null; };
 function shiftLabel(k) { if (LEAVE[k]) return LEAVE[k][0]; const d = shiftDef(k); return d ? `${d.n} ${d.s}–${d.e}` : ""; }
 function shCls(k) { if (!k) return "sh-x"; if (k === "SX" || k === "IX" || k === "A") return "sh-SX"; if (LEAVE[k]) return k === "L" ? "sh-L" : "sh-C"; const c = k[0]; return c === "K" ? "sh-S" : c === "R" ? "sh-M" : "sh-P"; }
 function weekStart(d) { const x = new Date(d + "T12:00:00"); const dw = (x.getDay() + 6) % 7; return addDays(d, -dw); }
@@ -3964,9 +3966,10 @@ function viewShift() {
       ${edit ? `<button class="btn sm" data-act="copyWeek">Salin minggu lalu</button>${S.ui.copyUndo?.ws === ws ? `<button class="btn sm" data-act="undoCopyWeek">Batalkan salin</button>` : ""}` : ""}</div>
     <div class="tbl-wrap"><table class="shift-tbl"><thead><tr><th>Staf</th>${days.map(d => `<th class="c ${d === today() ? "today" : ""}">${fdate(d).split(",")[0]}<span class="sub">${+d.slice(8)}</span></th>`).join("")}</tr></thead><tbody>
       ${staff.map(([id, s]) => `<tr class="${id === S.me ? "me" : ""}"><td><b>${esc(s.name)}</b><span class="sub">${ROLES[s.role]}</span></td>${days.map(d => `<td class="c">${cell(d, id)}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="8" class="muted">Belum ada staf. Tambah di Pengaturan → Staf.</td></tr>`}
-      <tr><td class="small muted">Masuk</td>${days.map(d => `<td class="c small muted num">${count(d) || ""}</td>`).join("")}</tr></tbody></table></div>
+      <tr><td class="small muted">Masuk</td>${days.map(d => `<td class="c small muted num">${count(d) || ""}</td>`).join("")}</tr>
+      <tr><td class="small"><b>General cleaning</b><span class="sub">tidak dihitung telat</span></td>${days.map(d => { const g = gcOf(d); return `<td class="c">${edit ? `<button class="btn sm ${g ? "pri" : "ghost"}" data-act="gcDay" data-v="${d}" aria-pressed="${!!g}" title="${g ? "Hapus tanda general cleaning" + (g.note ? ": " + esc(g.note) : "") : "Tandai general cleaning"}">GC</button>` : g ? `<span class="chip acc" title="${esc(g.note || "")}">GC</span>` : ""}</td>`; }).join("")}</tr></tbody></table></div>
     <div class="row small muted">${shiftDefs().map(d => `<span><b>${d.k}</b> ${esc(d.n)} ${d.s}–${d.e}</span>`).join("")}</div>
-    <div class="row small muted">${Object.entries(LEAVE).map(([k, v]) => `<span><b>${k}</b> ${v[0]}${v[1] ? " (dipotong)" : ""}</span>`).join("")}<span>Toleransi telat ${tolTelat()} menit/shift</span></div></section>`;
+    <div class="row small muted">${Object.entries(LEAVE).map(([k, v]) => `<span><b>${k}</b> ${v[0]}${v[1] ? " (dipotong)" : ""}</span>`).join("")}<span>Toleransi telat ${tolTelat()} menit/shift</span><span><b>GC</b> General cleaning: semua yang masuk hari itu tidak dihitung telat/pulang cepat</span></div></section>`;
 }
 async function saveShift(date, sid, k) {
   const mo = date.slice(0, 7);
@@ -4015,6 +4018,7 @@ function attStats(mo, sid) {
     } else {
       g.jadwal++; g.masuk++;
       row.cat = "hadir";
+      if (gcOf(ds)) { g.gc = (g.gc || 0) + 1; row.gc = true; row.status = "Hadir · general cleaning (tidak dihitung telat)" + (gcOf(ds).note ? " · " + gcOf(ds).note : "") + (!rec.out && ds < today() ? " · lupa check-out" : ""); g.days.push(row); continue; }
       if (isFlex(sid)) { g.flex = true; row.status = "Hadir (jam fleksibel)" + (!rec.out && ds < today() ? " · lupa check-out" : ""); g.days.push(row); continue; }
       const st = new Date(ds + "T" + def.s + ":00").getTime(); let en = new Date(ds + "T" + def.e + ":00").getTime(); if (en <= st) en += 864e5;
       row.late = Math.max(0, Math.round((rec.in.ts - st) / 6e4));
@@ -4425,6 +4429,12 @@ async function loadTg() { try { S.tg = await callFn("notify", {action: "status"}
 /* ===== hooks: actions, submits, change listeners ===== */
 const ACT2 = {
   wk: b => { S.ui.wk = addDays(S.ui.wk || weekStart(today()), +b.dataset.v); render(); },
+  gcDay: b => { const d = b.dataset.v, mo = d.slice(0, 7), cur = gcOf(d);
+    if (cur) return confirmBox("Hapus tanda general cleaning?", `${fdate(d)}: keterlambatan hari itu akan dihitung lagi seperti biasa.`, "Hapus", async () => { await guard(() => mergeDoc("shift/" + mo, {gc: {[d]: {on: false, by: S.me, at: Date.now()}}}, {month: mo})); });
+    openModal(`<form data-submit="gcDay" data-v="${d}" class="modal" role="dialog" aria-label="General cleaning"><div class="modal-h"><h2>General cleaning · ${fdate(d)}</h2><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
+      <p class="small" style="margin:0">Semua staf yang masuk di tanggal ini tidak dihitung telat atau pulang cepat, dan tidak kena potongan telat di gaji. Alpha tetap dihitung.</p>
+      <label class="f">Catatan (opsional)<input name="note" maxlength="100" placeholder="mis. masuk jam 11, GC area bar & kitchen"></label>
+      <div class="foot"><button type="button" class="btn" data-act="close">Batal</button><button class="btn pri" type="submit">Tandai general cleaning</button></div></form>`); },
   copyWeek: () => copyWeek(),
   undoCopyWeek: () => undoCopyWeek(),
   payPeopleSave: () => savePayPeople(),
@@ -5561,7 +5571,7 @@ const ACT4 = {
   logDay: b => { const n = addDays(S.ui.logDate || today(), +b.dataset.v); S.ui.logDate = n > today() ? today() : n; render(); },
   logDone: async b => { b.disabled = true; await guard(() => mergeDoc("logbook/" + b.dataset.date, {list: {[b.dataset.id]: {done: Date.now(), doneBy: S.me}}}, {date: b.dataset.date})); },
 };
-const SUBMIT4 = {hrReopen: submitReopen, hrReq: submitHrReq, hrReject: f => hrDecide(f.dataset.id, false, f.note.value.trim()), hrProfile: submitHrProfile, hrRate: submitRate, hrQuiz: submitQuiz, hrQuizEdit: submitQuizEdit, logAdd: submitLog};
+const SUBMIT4 = {gcDay: async f => { const d = f.dataset.v, mo = d.slice(0, 7); const ok = await guard(() => mergeDoc("shift/" + mo, {gc: {[d]: {on: true, note: f.note.value.trim(), by: S.me, at: Date.now()}}}, {month: mo})); if (ok !== false) { closeModal(); toast("Ditandai general cleaning. Telat hari itu tidak dihitung."); } }, hrReopen: submitReopen, hrReq: submitHrReq, hrReject: f => hrDecide(f.dataset.id, false, f.note.value.trim()), hrProfile: submitHrProfile, hrRate: submitRate, hrQuiz: submitQuiz, hrQuizEdit: submitQuizEdit, logAdd: submitLog};
 document.addEventListener("change", e => {
   const el = e.target;
   if (el.dataset?.train) guard(() => mergeDoc("docs/" + el.dataset.train, {train: el.checked}, {}));
