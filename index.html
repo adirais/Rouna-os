@@ -2622,7 +2622,10 @@ const cashTotal = c => +c.total || ((+c.cashPos || 0) + (+c.qrPos || 0) + (+c.ca
 function pnl(mo) {
   const cash = cashEntries(mo), daily = S.daily.filter(d => d.date.startsWith(mo)), sales = S.sales.filter(s => s.date.startsWith(mo));
   let rev, revDays, revSrc;
-  if (cash.length) { rev = cash.reduce((s, c) => s + cashTotal(c), 0); revDays = new Set(cash.map(c => c.date)).size; revSrc = "Kas harian per shift"; }
+  /* 30 Des 2026: kas harian dipakai per hari; hari tanpa kas harian diisi dari laporan Olsera (sebelumnya satu hari kas saja membuat hari lain hilang dari pendapatan). */
+  if (cash.length) { const byDay = {}; cash.forEach(c => byDay[c.date] = (byDay[c.date] || 0) + cashTotal(c)); const fill = daily.filter(d => byDay[d.date] == null);
+    rev = Object.values(byDay).reduce((s, v) => s + v, 0) + fill.reduce((s, d) => s + (d.pl?.revenue || 0), 0); revDays = Object.keys(byDay).length + fill.length;
+    revSrc = fill.length ? `Kas harian per shift (${Object.keys(byDay).length} hari) + laporan Olsera (${fill.length} hari)` : "Kas harian per shift"; }
   else if (olsMonthOf(mo)?.daily?.pl?.revenue > daily.reduce((s, d) => s + (d.pl?.revenue || 0), 0)) { const om = olsMonthOf(mo); rev = +om.daily.pl.revenue || 0; revDays = omDays(om); revSrc = "Rekap bulanan Olsera"; }
   else if (daily.length) { rev = daily.reduce((s, d) => s + (d.pl?.revenue || 0), 0); revDays = daily.length; revSrc = "Laporan Olsera"; }
   else { rev = sales.reduce((s, x) => s + (x.total || 0), 0); revDays = sales.length; revSrc = sales.length ? "Penjualan per produk" : "Belum ada data"; }
@@ -4047,7 +4050,8 @@ function attStats(mo, sid) {
     } else if (!rec?.in && lr) {
       g.menunggu = (g.menunggu || 0) + 1; row.cat = lr.type === "sakit" ? "sakit" : lr.type === "cuti" ? "cuti" : "izin"; row.status = `${lr.type === "sakit" ? "Sakit" : lr.type === "cuti" ? "Cuti" : "Izin"} menunggu persetujuan (tidak dihitung alpha)`;
     } else if (!rec?.in) {
-      if (ds === today()) { row.status = "Belum absen"; row.cat = "belum"; } else { g.jadwal++; g.alpha++; row.status = "Alpa"; row.cat = "alpa"; (g.alphaDates ||= []).push(ds); }
+      /* 30 Des 2026: Manager, Finance, Headbar berjam fleksibel dan tidak wajib selfie; tidak absen bukan alpa (alpa hanya lewat kode A di jadwal). */
+      if (ds === today()) { row.status = "Belum absen"; row.cat = "belum"; } else if (FLEX_ROLES.includes(S.staff[sid]?.role)) { row.status = "Tidak absen (jam fleksibel, tidak dihitung alpa)"; row.cat = "libur"; } else { g.jadwal++; g.alpha++; row.status = "Alpa"; row.cat = "alpa"; (g.alphaDates ||= []).push(ds); }
     } else {
       g.jadwal++; g.masuk++;
       row.cat = "hadir";
