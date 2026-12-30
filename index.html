@@ -3479,13 +3479,29 @@ const voucherQuota = () => +S.settings.voucher > 0 ? +S.settings.voucher : 35000
 const voucherEntries = mo => Object.entries(S.vouchers.find(v => v.month === mo)?.rec || {}).map(([id, r]) => ({id, ...r})).filter(r => !r.void).sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.ts - a.ts);
 const voucherUsed = (mo, sid) => voucherEntries(mo).filter(r => r.staffId === sid).reduce((s, r) => s + (+r.amt || 0), 0);
 const voucherOnDate = d => voucherEntries(d.slice(0, 7)).filter(r => r.date === d).reduce((s, r) => s + (+r.amt || 0), 0);
+/* 30 Des 2026: saldo voucher di Olsera (kolom deposit akun "KARYAWAN ROUNA" di daftar pelanggan) jadi pembanding.
+   Catatan manual ROUNA OS bisa tertinggal atau salah, jadi tidak lagi memblokir pencatatan. */
+function olsVoucher() {
+  const mb = [...(S.members || [])].sort((a, b) => (b.month || b.id || "").localeCompare(a.month || a.id || ""))[0];
+  if (!mb) return null;
+  const acc = (mb.rows || []).filter(r => mbStaff(r)).map(r => ({id: r[MI.id], name: r[MI.n], dep: +r[MI.dep] || 0,
+    tk: String(r[MI.n]).toLowerCase().replace(/[()]/g, " ").split(/\s+/).filter(t => t.length >= 3 && !/^(barista|head|kitchen|runner|creative|finance|op\.man|opman|security|server|crew)$/.test(t))}));
+  const map = {}, used = new Set();
+  Object.entries(S.staff).forEach(([sid, st]) => {
+    const words = [String(st.username || "").toLowerCase(), ...String(st.name || "").toLowerCase().split(/\s+/)].filter(w => w.length >= 3);
+    const score = a => Math.max(0, ...a.tk.map(t => words.some(w => w === t) ? 3 : words.some(w => w.length >= 4 && t.length >= 4 && w.slice(0, 4) === t.slice(0, 4)) ? 1 : 0));
+    const best = acc.map(a => [a, score(a)]).filter(x => x[1] > 0).sort((x, y) => y[1] - x[1]);
+    if (best.length && (best.length === 1 || best[0][1] > best[1][1]) && !used.has(best[0][0].id)) { map[sid] = best[0][0]; used.add(best[0][0].id); }
+  });
+  return {asOf: mb.asOf || mb.month || mb.id, map, unmatched: acc.filter(a => !used.has(a.id))};
+}
 function viewVoucher() {
   const mo = today().slice(0, 7), q = voucherQuota(), canLog = ["manager", "finance", "headbar"].includes(role());
   const used = voucherUsed(mo, S.me), left = q - used;
   const mineBar = `<div class="hb"><span>Terpakai <span class="num">${rp(used)}</span> dari <span class="num">${rp(q)}</span></span><b class="num" style="color:${left <= 0 ? "var(--crit)" : left < q * .2 ? "var(--warn)" : "inherit"}">Sisa ${rp(Math.max(0, left))}</b><div class="bar ${left < q * .2 ? "low" : ""}"><i style="width:${Math.min(100, used / q * 100)}%"></i></div></div>`;
   if (!canLog) return `<section class="panel"><div class="panel-h"><h2>Voucher bulan ini</h2><span class="chip">${BLN[+mo.slice(5) - 1]} ${mo.slice(0, 4)}</span></div>${mineBar}<p class="small muted" style="margin:0">Voucher ${rp(q)} per bulan, bebas dipakai untuk menu apa saja. Saldo direset setiap tanggal 1.</p><div><button class="btn sm" data-act="voucherHist" data-id="${S.me}" data-mo="${mo}">Lihat riwayat pemakaian</button></div></section>`;
   const staff = Object.entries(S.staff).filter(([, s]) => s.active !== false).sort((a, b) => a[1].name.localeCompare(b[1].name));
-  const ent = voucherEntries(mo), total = ent.reduce((s, r) => s + (+r.amt || 0), 0);
+  const ent = voucherEntries(mo), total = ent.reduce((s, r) => s + (+r.amt || 0), 0), OV0 = olsVoucher(), OV = OV0 && String(OV0.asOf).slice(0, 7) === mo ? OV0 : null;
   const ols = S.daily.filter(d => d.date.startsWith(mo)).reduce((s, d) => s + (d.discounts || []).filter(x => /compliment|employee|staff|karyawan|allowance/i.test(x.code + " " + x.name)).reduce((a, x) => a + x.amt, 0), 0);
   const olsDays = S.daily.filter(d => d.date.startsWith(mo)).map(d => d.date);
   const tracked = ent.filter(r => olsDays.includes(r.date)).reduce((s, r) => s + (+r.amt || 0), 0), gap = ols - tracked;
@@ -3493,8 +3509,8 @@ function viewVoucher() {
     <div class="grid3"><div class="kpi"><span class="eyebrow">Terpakai bulan ini</span><span class="v">${rpk(total)}</span><span class="small muted">dari ${rpk(q * staff.length)} total jatah</span></div>
       <div class="kpi"><span class="eyebrow">Compliment di Olsera</span><span class="v">${olsDays.length ? rpk(ols) : "-"}</span><span class="small muted">${olsDays.length ? olsDays.length + " hari laporan" : "belum ada laporan"}</span></div></div>
     ${olsDays.length && Math.abs(gap) >= 1000 ? `<div class="alert ${gap > 0 ? "warn" : "acc"}"><div class="grow">${gap > 0 ? `<b>${rp(gap)}</b> compliment di Olsera belum dicatat atas nama karyawan pada hari yang sudah ada laporannya.` : `Catatan voucher ${rp(-gap)} lebih besar dari compliment di Olsera. Cek tanggal atau nominalnya.`}</div></div>` : ""}
-    <div class="tbl-wrap"><table><thead><tr><th>Nama</th><th class="r">Terpakai</th><th class="r">Sisa</th><th style="min-width:110px"></th></tr></thead><tbody>
-    ${staff.map(([id, s]) => { const u = voucherUsed(mo, id), l = q - u; return `<tr><td><button class="linkbtn" data-act="voucherHist" data-id="${id}" data-mo="${mo}" title="Lihat riwayat pemakaian"><b>${esc(s.name)}</b></button><span class="sub">${ROLES[s.role]}</span></td><td class="r num">${rp(u)}</td><td class="r num" style="color:${l <= 0 ? "var(--crit)" : l < q * .2 ? "var(--warn)" : "inherit"}">${rp(Math.max(0, l))}</td><td><div class="bar ${l < q * .2 ? "low" : ""}"><i style="width:${Math.min(100, u / q * 100)}%"></i></div></td></tr>`; }).join("")}</tbody></table></div><p class="small muted" style="margin:0">Klik nama karyawan untuk melihat riwayat pemakaiannya per bulan.</p>
+    <div class="tbl-wrap"><table><thead><tr><th>Nama</th><th class="r">Terpakai</th><th class="r">Sisa</th>${OV ? `<th class="r">Sisa di Olsera</th>` : ""}<th style="min-width:110px"></th></tr></thead><tbody>
+    ${staff.map(([id, s]) => { const u = voucherUsed(mo, id), l = q - u; return `<tr><td><button class="linkbtn" data-act="voucherHist" data-id="${id}" data-mo="${mo}" title="Lihat riwayat pemakaian"><b>${esc(s.name)}</b></button><span class="sub">${ROLES[s.role]}</span></td><td class="r num">${rp(u)}</td><td class="r num" style="color:${l <= 0 ? "var(--crit)" : l < q * .2 ? "var(--warn)" : "inherit"}">${rp(Math.max(0, l))}</td>${OV ? (() => { const o = OV.map[id]; if (!o) return `<td class="r small muted">tidak ditemukan</td>`; const d = o.dep - Math.max(0, l); return `<td class="r num"${Math.abs(d) >= 1000 ? ` style="color:var(--warn)" title="Beda ${rp(Math.abs(d))} dengan catatan ROUNA OS"` : ""}>${rp(o.dep)}${Math.abs(d) >= 1000 ? `<span class="sub">beda ${rp(Math.abs(d))}</span>` : ""}</td>`; })() : ""}<td><div class="bar ${l < q * .2 ? "low" : ""}"><i style="width:${Math.min(100, u / q * 100)}%"></i></div></td></tr>`; }).join("")}</tbody></table></div><p class="small muted" style="margin:0">Klik nama karyawan untuk melihat riwayat pemakaiannya per bulan.${OV ? ` Sisa di Olsera diambil dari kolom deposit akun karyawan di daftar pelanggan Olsera per ${fdate(OV.asOf)}. Kalau angkanya beda, berarti ada pemakaian yang belum dicatat atau salah nominal di ROUNA OS: cek riwayatnya.` : ""}</p>
     ${ent.length ? `<details><summary class="small" style="cursor:pointer;font-weight:600">Riwayat pemakaian (${ent.length})</summary><div class="list">${ent.slice(0, 80).map(r => `<div class="li"><div class="grow"><b>${esc(S.staff[r.staffId]?.name || "Staf dihapus")}</b><span class="sub small muted">${fdate(r.date)}${r.note ? " · " + esc(r.note) : ""} · dicatat ${esc(S.staff[r.by]?.name || "-")}</span></div><span class="num">${rp(r.amt)}</span>${isMgr() || canFin() ? `<button class="btn sm ghost" data-act="voucherVoid" data-id="${r.id}" aria-label="Batalkan catatan">✕</button>` : ""}</div>`).join("")}</div></details>` : `<div class="small muted">Belum ada pemakaian voucher bulan ini.</div>`}
   </section>`;
 }
@@ -3528,9 +3544,12 @@ async function submitVoucher(form) {
   const sid = form.staff.value, amt = num(form.amt.value), date = form.date.value || today(), mo = date.slice(0, 7);
   if (!sid || amt <= 0) return toast("Pilih karyawan dan isi nilainya.");
   const left = voucherQuota() - voucherUsed(mo, sid);
-  if (amt > left) return toast(`${S.staff[sid].name}: sisa voucher bulan itu hanya ${rp(Math.max(0, left))}.`);
-  const ok = await guard(() => mergeDoc("voucher/" + mo, {rec: {[uid()]: {staffId: sid, amt, date, note: form.note.value.trim(), by: S.me, ts: Date.now()}}}, {month: mo}));
-  if (ok) { closeModal(); toast(`Tercatat. Sisa ${S.staff[sid].name}: ${rp(left - amt)}.`); }
+  const note = form.note.value.trim();
+  const save = async () => { const ok = await guard(() => mergeDoc("voucher/" + mo, {rec: {[uid()]: {staffId: sid, amt, date, note, by: S.me, ts: Date.now()}}}, {month: mo}));
+    if (ok) { closeModal(); toast(`Tercatat. Sisa ${S.staff[sid].name} menurut catatan ROUNA OS: ${rp(left - amt)}.`); } };
+  if (amt > left) { const o = olsVoucher(), od = o && String(o.asOf).slice(0, 7) === mo ? o.map[sid] : null;
+    return confirmBox("Melebihi sisa di catatan ROUNA OS", `${S.staff[sid].name}: menurut catatan ROUNA OS sisa voucher bulan itu ${rp(Math.max(0, left))}${od ? `, sedangkan saldo deposit di Olsera per ${fdate(o.asOf)} ${rp(od.dep)}` : ""}. Kalau transaksinya memang sudah terjadi di Olsera, simpan saja lalu cek riwayat ROUNA OS untuk catatan yang dobel atau salah nominal.`, "Tetap simpan", save); }
+  await save();
 }
 
 /* ---------- ATTENDANCE ---------- */
