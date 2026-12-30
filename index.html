@@ -4595,9 +4595,12 @@ function skuCols(day, r) {
 const RCP_IDX = {k: null, m: {}};
 function recipeOf(name) {
   const r = S.recipes[slug(String(name))]; if (r) return r;
-  if (RCP_IDX.k !== S.recipes) { RCP_IDX.k = S.recipes; RCP_IDX.m = {}; Object.entries(S.recipes).forEach(([id, rc]) => [id, rc.product, rc.cogsName].forEach(n => { if (n) RCP_IDX.m[norm(n).replace(/[^a-z0-9]/g, "")] ||= rc; })); }
+  if (RCP_IDX.k !== S.recipes) { RCP_IDX.k = S.recipes; RCP_IDX.m = {}; Object.entries(S.recipes).forEach(([id, rc]) => [id, rc.product, rc.cogsName, ...(Array.isArray(rc.aliases) ? rc.aliases : [])].forEach(n => { if (n) RCP_IDX.m[norm(n).replace(/[^a-z0-9]/g, "")] ||= rc; })); }
   const c = s => norm(s).replace(/[^a-z0-9]/g, "");
-  return RCP_IDX.m[c(name)] || (/\//.test(name) ? RCP_IDX.m[c(name.split("/")[0])] : null) || null;
+  /* 30 Des 2026: nama POS "A /B" dicocokkan ke bagian mana pun (dulu hanya bagian pertama), juga dengan/tanpa awalan "Add On". */
+  if (RCP_IDX.m[c(name)]) return RCP_IDX.m[c(name)];
+  for (const p of String(name).split("/")) { const b = p.replace(/^\s*add on\s+/i, ""); const hit = RCP_IDX.m[c(p)] || RCP_IDX.m[c(b)] || RCP_IDX.m[c("add on " + b)]; if (hit) return hit; }
+  return null;
 }
 
 /* ===== Unggah 2 laporan Olsera per hari: Keseluruhan Penjualan + Penjualan berdasarkan SKU ===== */
