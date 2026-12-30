@@ -2619,15 +2619,18 @@ const expEntries = mo => Object.entries(S.expenses.find(e => e.month === mo)?.re
 const cashEntries = mo => Object.entries(S.cash.find(e => e.month === mo)?.rec || {}).map(([id, r]) => ({id, ...r})).filter(r => !r.void).sort((a, b) => a.date.localeCompare(b.date) || (a.shift || 0) - (b.shift || 0));
 const payrollOf = mo => S.payroll.find(p => p.month === mo) || null;
 const cashTotal = c => +c.total || ((+c.cashPos || 0) + (+c.qrPos || 0) + (+c.card || 0));
+/* 30 Des 2026: uang masuk menurut laporan Olsera = jumlah metode bayar (CASH, QRIS, ...). "A. Pendapatan" Olsera bisa lebih besar
+   (mis. top up deposit karyawan) padahal uangnya tidak masuk; pembayaran cocok dengan penjualan per SKU dan per channel. */
+const olsPaid = d => { const v = Object.values(d?.payments || {}).reduce((s, x) => s + (+x || 0), 0); return v > 0 ? v : (d?.pl?.revenue || 0); };
 function pnl(mo) {
   const cash = cashEntries(mo), daily = S.daily.filter(d => d.date.startsWith(mo)), sales = S.sales.filter(s => s.date.startsWith(mo));
   let rev, revDays, revSrc;
   /* 30 Des 2026: kas harian dipakai per hari; hari tanpa kas harian diisi dari laporan Olsera (sebelumnya satu hari kas saja membuat hari lain hilang dari pendapatan). */
   if (cash.length) { const byDay = {}; cash.forEach(c => byDay[c.date] = (byDay[c.date] || 0) + cashTotal(c)); const fill = daily.filter(d => byDay[d.date] == null);
-    rev = Object.values(byDay).reduce((s, v) => s + v, 0) + fill.reduce((s, d) => s + (d.pl?.revenue || 0), 0); revDays = Object.keys(byDay).length + fill.length;
+    rev = Object.values(byDay).reduce((s, v) => s + v, 0) + fill.reduce((s, d) => s + olsPaid(d), 0); revDays = Object.keys(byDay).length + fill.length;
     revSrc = fill.length ? `Kas harian per shift (${Object.keys(byDay).length} hari) + laporan Olsera (${fill.length} hari)` : "Kas harian per shift"; }
-  else if (olsMonthOf(mo)?.daily?.pl?.revenue > daily.reduce((s, d) => s + (d.pl?.revenue || 0), 0)) { const om = olsMonthOf(mo); rev = +om.daily.pl.revenue || 0; revDays = omDays(om); revSrc = "Rekap bulanan Olsera"; }
-  else if (daily.length) { rev = daily.reduce((s, d) => s + (d.pl?.revenue || 0), 0); revDays = daily.length; revSrc = "Laporan Olsera"; }
+  else if (olsMonthOf(mo)?.daily?.pl?.revenue > daily.reduce((s, d) => s + (d.pl?.revenue || 0), 0) + 1000) { const om = olsMonthOf(mo); rev = +om.daily.pl.revenue || 0; revDays = omDays(om); revSrc = "Rekap bulanan Olsera"; }
+  else if (daily.length) { rev = daily.reduce((s, d) => s + olsPaid(d), 0); revDays = daily.length; revSrc = "Laporan Olsera (uang masuk per metode bayar)"; }
   else { rev = sales.reduce((s, x) => s + (x.total || 0), 0); revDays = sales.length; revSrc = sales.length ? "Penjualan per produk" : "Belum ada data"; }
   const ex = expEntries(mo), byCat = {}; ex.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + (+e.amt || 0));
   /* 26 Nov 2026: kalau gaji bersih final belum diisi, pakai gaji bersih sementara dari payRows (jadwal + absensi + gaji pokok) */
@@ -2649,6 +2652,8 @@ function pnl(mo) {
 }
 function finAudit(P) {
   const out = [], mo = P.mo;
+  { const dl = S.daily.filter(d => d.date.startsWith(mo)), gap = dl.reduce((t, d) => t + (d.pl?.revenue || 0) - olsPaid(d), 0), nd = dl.filter(d => Math.abs((d.pl?.revenue || 0) - olsPaid(d)) >= 1000);
+    if (gap >= 1000 && !P.cash.length) out.push(["acc", `"Pendapatan" Olsera ${rp(gap)} lebih besar dari uang yang masuk`, `Terjadi di ${nd.length} hari (${nd.slice(0, 6).map(d => fdate(d.date)).join(", ")}). Selisih ini tidak ada di pembayaran CASH/QRIS maupun penjualan per produk, kemungkinan top up deposit karyawan. Laba-rugi memakai uang yang benar-benar masuk.`]); }
   if (P.revDays < P.elapsed) out.push(["warn", `${P.elapsed - P.revDays} hari belum ada data pemasukan`, "Pendapatan bulan ini belum lengkap."]);
   if (P.payEst) out.push(["acc", "Gaji masih angka sementara", `Laba sudah dikurangi gaji bersih sementara ${rp(P.payNet)} dari jadwal dan absensi${P.mo === today().slice(0, 7) ? " (gaji pokok sebulan penuh, potongan sampai hari ini)" : ""}. Setelah gaji dibayar, isi Gaji bersih dibayar di tab Gaji supaya laba memakai angka final.`]);
   else if (!P.payFinal && P.ex.length) out.push(["warn", "Total gaji bulan ini belum diisi", "Laba masih belum dikurangi gaji bersih karyawan. Isi gaji pokok staf di tab Gaji (klik nama → Atur gaji), atau isi Gaji bersih dibayar."]);
