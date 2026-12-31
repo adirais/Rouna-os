@@ -2603,13 +2603,13 @@ async function submitProd(form) {
 const EXP_GROUPS = [
   ["Bahan Baku Murni", ["Bahan Baku Bar", "Bahan Baku Kitchen", "RnD"]],
   ["Produk Vendor", ["Vendor Cake&Pastry", "Vendor Donat", "Galon", "Gas", "Cup", "Mad Patty"]],
-  ["Gaji Karyawan", ["Gaji", "Partime", "Lembur", "Bonus"]],
+  ["Gaji Karyawan", ["Gaji Bulanan", "Gaji", "Partime", "Lembur", "Bonus"]],
   ["Operasional (non-produksi)", ["Internal", "Inventori", "Maintanance & Repair", "Marketing", "Admin Bank", "Refund Customer", "Pajak", "Utang Invoice Bulan Sebelumnya", "Petty Cash"]],
   ["Utility & Lainnya", ["Listrik", "Internet", "Utilitas"]],
   ["Non-Beban", ["Saving"]]
 ];
 /* 1 Des 2026: basis kas. Semua yang dibayar di bulan itu adalah beban bulan itu (pajak masa lalu, utang invoice, petty cash). Petty cash dihitung beban karena belanja dari petty cash tidak dicatat terpisah. */
-const CAT_LABEL = {"Gaji": "Gaji (kasbon / potong gaji dibayar)", "Maintanance & Repair": "Maintenance & Repair", "Vendor Cake&Pastry": "Vendor Cake & Pastry", "Saving": "Saving (sewa, kulkas, PBB)", "Petty Cash": "Petty Cash (belanja kecil tunai)"};
+const CAT_LABEL = {"Gaji Bulanan": "Gaji bulanan (transfer gaji)", "Gaji": "Gaji (kasbon / potong gaji dibayar)", "Maintanance & Repair": "Maintenance & Repair", "Vendor Cake&Pastry": "Vendor Cake & Pastry", "Saving": "Saving (sewa, kulkas, PBB)", "Petty Cash": "Petty Cash (belanja kecil tunai)"};
 const catLabel = c => CAT_LABEL[c] || c;
 const EXP_CATS = EXP_GROUPS.flatMap(g => g[1]);
 const groupOf = c => (EXP_GROUPS.find(g => g[1].includes(c)) || ["Operasional (non-produksi)"])[0];
@@ -2635,8 +2635,11 @@ function pnl(mo) {
   const ex = expEntries(mo), byCat = {}; ex.forEach(e => byCat[e.cat] = (byCat[e.cat] || 0) + (+e.amt || 0));
   /* 26 Nov 2026: kalau gaji bersih final belum diisi, pakai gaji bersih sementara dari payRows (jadwal + absensi + gaji pokok) */
   const pr = payrollOf(mo), payFinal = pr && pr.bersih != null && pr.bersih !== "";
-  let payNet = payFinal ? +pr.bersih || 0 : 0, payEst = false;
-  if (!payFinal && Object.keys(S.salary || {}).length) { const est = payRows(mo).filter(r => r.pk).reduce((t, r) => t + r.net, 0); if (est > 0) { payNet = est; payEst = true; } }
+  /* 31 Des 2026 (keputusan Owner): basis kas penuh. Gaji baru menjadi beban setelah ditransfer dan tercatat di Pengeluaran
+     (kategori "Gaji Bulanan"). Rekap gaji hanya hitungan, tidak lagi masuk laba-rugi, jadi tidak bisa terhitung dua kali. */
+  let payDue = payFinal ? +pr.bersih || 0 : 0;
+  if (!payFinal && Object.keys(S.salary || {}).length) payDue = payRows(mo).filter(r => r.pk).reduce((t, r) => t + r.net, 0);
+  const payNet = 0, payEst = false;
   const groups = EXP_GROUPS.map(([g, cats]) => { const rows = cats.filter(c => byCat[c]).map(c => [c, byCat[c]]); const extra = Object.keys(byCat).filter(c => !EXP_CATS.includes(c) && g === "Operasional (non-produksi)").map(c => [c, byCat[c]]);
     const all = [...rows, ...extra]; if (g === "Gaji Karyawan" && payNet) all.unshift([payEst ? "Gaji bersih sementara (dari absensi)" : "Gaji bersih (payroll)", payNet]); return {g, rows: all, total: all.reduce((s, x) => s + x[1], 0)}; });
   const nb = groups.find(x => x.g === "Non-Beban"), beban = groups.filter(x => x.g !== "Non-Beban").reduce((s, x) => s + x.total, 0);
@@ -2647,7 +2650,7 @@ function pnl(mo) {
   let stockIn = 0; S.moves.filter(m => (m.date || "").startsWith(mo)).forEach(m => Object.values(m.list || {}).forEach(e => { if (e.t === "in" || e.t === "order") stockIn += e.qty * (+e.price || itemCost(e.itemId)); }));
   const g = n => groups.find(x => x.g === n)?.total || 0;
   const elapsed = mo === today().slice(0, 7) ? +today().slice(8) : daysInMonth(mo);
-  return {mo, rev, revDays, revSrc, cash, ex, byCat, groups, beban, saving, petty, laba, net, book, pr, payNet, payEst, payFinal, use, waste, nClose: cls.length, stockIn, elapsed,
+  return {mo, rev, revDays, revSrc, cash, ex, byCat, groups, beban, saving, petty, laba, net, book, pr, payNet, payEst, payFinal, payDue, use, waste, nClose: cls.length, stockIn, elapsed,
     bb: g("Bahan Baku Murni"), vendor: g("Produk Vendor"), labor: g("Gaji Karyawan"), hppOls: revSrc === "Rekap bulanan Olsera" ? (+olsMonthOf(mo)?.daily?.pl?.hpp || 0) : daily.reduce((s, d) => s + (d.pl?.hpp || 0), 0)};
 }
 function finAudit(P) {
@@ -2655,8 +2658,10 @@ function finAudit(P) {
   { const dl = S.daily.filter(d => d.date.startsWith(mo)), gap = dl.reduce((t, d) => t + (d.pl?.revenue || 0) - olsPaid(d), 0), nd = dl.filter(d => Math.abs((d.pl?.revenue || 0) - olsPaid(d)) >= 1000);
     if (gap >= 1000 && !P.cash.length) out.push(["acc", `"Pendapatan" Olsera ${rp(gap)} lebih besar dari uang yang masuk`, `Terjadi di ${nd.length} hari (${nd.slice(0, 6).map(d => fdate(d.date)).join(", ")}). Selisih ini tidak ada di pembayaran CASH/QRIS maupun penjualan per produk, kemungkinan top up deposit karyawan. Laba-rugi memakai uang yang benar-benar masuk.`]); }
   if (P.revDays < P.elapsed) out.push(["warn", `${P.elapsed - P.revDays} hari belum ada data pemasukan`, "Pendapatan bulan ini belum lengkap."]);
-  if (P.payEst) out.push(["acc", "Gaji masih angka sementara", `Laba sudah dikurangi gaji bersih sementara ${rp(P.payNet)} dari jadwal dan absensi${P.mo === today().slice(0, 7) ? " (gaji pokok sebulan penuh, potongan sampai hari ini)" : ""}. Setelah gaji dibayar, isi Gaji bersih dibayar di tab Gaji supaya laba memakai angka final.`]);
-  else if (!P.payFinal && P.ex.length) out.push(["warn", "Total gaji bulan ini belum diisi", "Laba masih belum dikurangi gaji bersih karyawan. Isi gaji pokok staf di tab Gaji (klik nama → Atur gaji), atau isi Gaji bersih dibayar."]);
+  if (P.payDue) { const paidM = payPaidSum(P.mo), due = P.payDue || 0;
+    if (due > 0 && paidM < due - 1) out.push(["acc", paidM ? `Gaji ${monthLabel(P.mo)} baru ditransfer ${rp(paidM)} dari ${rp(due)}` : `Gaji ${monthLabel(P.mo)} belum ditransfer`, `Perkiraan gaji bersih ${rp(due)} belum masuk laba-rugi. Beban gaji dihitung saat ditransfer: catat lewat Keuangan › Gaji › Catat gaji ditransfer, lalu masuk ke laba-rugi bulan tanggal transfernya.`]);
+    if (due > 0 && paidM > due + 1000) out.push(["warn", `Transfer gaji ${monthLabel(P.mo)} ${rp(paidM)} melebihi gaji bersih ${rp(due)}`, "Kemungkinan ada transfer gaji yang tercatat dua kali di Pengeluaran. Cek daftar di Keuangan › Gaji › Catat gaji ditransfer."]); }
+  else if (!P.payDue && P.ex.length) out.push(["warn", "Gaji pokok staf belum diatur", "Perkiraan gaji bulan ini belum bisa dihitung. Isi gaji pokok staf di tab Gaji (klik nama → Atur gaji)."]);
   const diff = P.cash.filter(c => Math.abs((+c.cashAct || 0) - (+c.cashPos || 0)) >= 1000 || Math.abs((+c.qrAct || 0) - (+c.qrPos || 0)) >= 1000);
   if (diff.length) { const big = [...diff].sort((a, b) => Math.abs((b.cashAct - b.cashPos)) - Math.abs((a.cashAct - a.cashPos)))[0];
     out.push(["warn", `${diff.length} shift ada selisih POS vs aktual`, `Terbesar ${fdate(big.date)} shift ${big.shift || "-"}: tunai ${rp(big.cashPos)} vs ${rp(big.cashAct)}, QR ${rp(big.qrPos)} vs ${rp(big.qrAct)}.${diff.some(c => (c.cashAct - c.cashPos) + (c.qrAct - c.qrPos) === 0 && c.cashAct !== c.cashPos) ? " Sebagian selisih tunai dan QR saling menutup, kemungkinan salah input metode bayar." : ""}`]); }
@@ -3030,7 +3035,7 @@ function pnlReport(P) {
   add("Beban/Biaya Operasional", null, "h1");
   acc(sec("Bahan Baku Murni", [["Bahan Baku Bar", c("Bahan Baku Bar")], ["Bahan Baku Kitchen", c("Bahan Baku Kitchen")], ["RnD Menu", c("RnD")]], "Total Bahan Baku Murni", 1));
   acc(sec("Produk Jadi (Vendor)", [["Vendor Cake & Pastry", c("Vendor Cake&Pastry")], ["Vendor Donat & Bomboloni", c("Vendor Donat")], ["Galon Mineral", c("Galon")], ["Gas Kitchen", c("Gas")], ["Mad Patty", c("Mad Patty")], ["Cup", c("Cup")]], "Total Produk Vendor"));
-  acc(sec("Gaji Karyawan", [[P.payEst ? "Gaji Karyawan (sementara, dari absensi)" : "Gaji Karyawan", P.payNet || 0], ["Service", 0], ["Kasbon", c("Gaji")], ["Dana Darurat", 0], ["Lembur", c("Lembur")], ["Partime", c("Partime")]], "Total Biaya Gaji Karyawan"));
+  acc(sec("Gaji Karyawan", [["Gaji Karyawan (ditransfer)", c("Gaji Bulanan")], ["Service", 0], ["Kasbon", c("Gaji")], ["Dana Darurat", 0], ["Lembur", c("Lembur")], ["Partime", c("Partime")]], "Total Biaya Gaji Karyawan"));
   acc(sec("Biaya Operasional (non-produksi)", [["Inventory", c("Inventori")], ["Maintanance & Repair", c("Maintanance & Repair")], ["Marketing", c("Marketing")], ["Refund Customer", c("Refund Customer")], ["Admin Bank", c("Admin Bank")], ["Operasional Umum", c("Internal") - pajakInt + other], ["Pajak", c("Pajak") + pajakInt], ["Utang Invoice Bulan Sebelumnya", c("Utang Invoice Bulan Sebelumnya")], ["Petty Cash", c("Petty Cash")]], "Total Operasional (non-produksi)"));
   acc(sec("Utility & Lainnya", [["Listrik", c("Listrik")], ["Internet", c("Internet")], ["Utilitas lain", c("Utilitas")]], "Total Biaya Utility"));
   add("TOTAL BEBAN OPERASIONAL", beban, "tot", undefined, beban2);
@@ -4125,11 +4130,37 @@ function payRows(mo) {
     return {id, ljAuto, kasList, kasAuto, kasManual, name: s.name, role: s.role, div: sal.divisi || DIVISI[s.role] || "", via: sal.via || "", a, pk, pa, pm, tunj, lr, lj, lemb, kas, bon, pl, ket, potA, potT, gross, pot, net};
   });
 }
+/* transfer gaji = Pengeluaran kategori "Gaji Bulanan"; payMonth = bulan gaji yang dibayar (bisa dibayar di bulan berikutnya) */
+const payPaidList = mo => S.expenses.flatMap(m => Object.entries(m.rec || {}).map(([id, r]) => ({id, em: m.month, ...r}))).filter(r => !r.void && r.cat === "Gaji Bulanan" && (r.payMonth || (r.date || "").slice(0, 7)) === mo).sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+const payPaidSum = mo => payPaidList(mo).reduce((s, x) => s + (+x.amt || 0), 0);
+function payPaidChip(mo) {
+  const paid = payPaidSum(mo), tot = payRows(mo).reduce((s, r) => s + r.net, 0);
+  return paid ? `<span class="chip ${paid >= tot - 1 ? "ok" : "warn"}">Ditransfer ${rp(paid)}${paid < tot - 1 ? " dari " + rp(tot) : ""}</span>` : `<span class="chip">Belum ditransfer</span>`;
+}
+function modalPayPaid() {
+  const mo = S.ui.finMonth, tot = payRows(mo).reduce((s, r) => s + r.net, 0), paid = payPaidSum(mo), accs = accList();
+  const def = accs.find(a => a.kind === "bank") || accs[0];
+  openModal(`<form data-submit="payPaid" class="modal" role="dialog" aria-label="Catat gaji ditransfer"><div class="modal-h"><div><div class="eyebrow">${monthLabel(mo)}</div><h2>Catat gaji ditransfer</h2></div><button type="button" class="btn sm ghost" data-act="close">Tutup</button></div>
+    <p class="small muted" style="margin:0">Gaji bersih ${rp(tot)}${paid ? `, sudah dicatat ditransfer ${rp(paid)}` : ""}. Simpan di sini setelah gaji benar-benar ditransfer. Transfer ini masuk ke Pengeluaran (kategori Gaji Bulanan), mengurangi saldo akun di Kas &amp; Bank, dan menjadi beban gaji di laba-rugi bulan tanggal transfer. Sebelum dicatat, gaji tidak masuk laba-rugi. Jangan catat transfer yang sama lagi di Pengeluaran.</p>
+    ${accs.length ? `<div class="fgrid two"><label class="f">Tanggal transfer<input name="date" type="date" value="${today()}" required></label>
+      <label class="f">Dari akun<select name="acc">${accs.map(a => `<option value="${a.id}" ${a.id === def?.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></label>
+      <label class="f">Jumlah (Rp)<input name="amt" type="number" min="1" step="1" value="${Math.max(0, Math.round(tot - paid)) || ""}" required></label>
+      <label class="f">Catatan (opsional)<input name="note" maxlength="120" placeholder="mis. transfer sebagian"></label></div>` : `<div class="alert warn"><div class="grow small">Buat akun di Kas &amp; Bank dulu.</div></div>`}
+    ${payPaidList(mo).length ? `<div class="list">${payPaidList(mo).map(x => `<div class="li"><div class="grow"><b>${rp(x.amt)}</b><span class="sub small muted">${fdate(x.date)} · ${esc(x.pay || "-")}${x.note ? " · " + esc(x.note) : ""}</span></div><button type="button" class="btn sm ghost" data-act="payPaidVoid" data-id="${x.id}" data-m="${x.em}">Hapus</button></div>`).join("")}</div>` : ""}
+    <div class="foot"><button type="button" class="btn" data-act="close">Batal</button>${accs.length ? `<button class="btn pri" type="submit">Simpan</button>` : ""}</div></form>`);
+}
+async function submitPayPaid(f) {
+  const mo = S.ui.finMonth, amt = num(f.amt.value); if (!(amt > 0)) return toast("Isi jumlah transfer.");
+  const a = S.bank[f.acc.value], date = f.date.value, em = date.slice(0, 7), pay = (a?.pays || [])[0] || (a?.kind === "kas" ? "Cash" : "Transfer");
+  const note = ["Gaji " + monthLabel(mo), f.note.value.trim()].filter(Boolean).join(" · ");
+  const ok = await guard(() => mergeDoc("expenses/" + em, {rec: {[uid()]: {date, cat: "Gaji Bulanan", amt, pay, to: "Gaji karyawan", note, payMonth: mo, by: S.me, ts: Date.now()}}}, {month: em}));
+  if (ok !== false) { closeModal(); toast("Transfer gaji " + rp(amt) + " tercatat di Pengeluaran " + monthLabel(em) + ". Saldo " + (a?.name || "akun") + " ikut berkurang."); }
+}
 function viewPayPeople(mo) {
   const rows = payRows(mo), saved = payrollOf(mo)?.people;
   const tot = k => rows.reduce((s, r) => s + r[k], 0);
   const noSal = rows.filter(r => !r.pk).length;
-  return `<section class="panel"><div class="panel-h"><h2>Gaji per orang · ${monthLabel(mo)}</h2><div class="row">${saved ? `<span class="chip ok">Tersimpan</span>` : ""}<button class="btn sm" data-act="payPdf">Unduh rekap PDF</button><button class="btn sm" data-act="slipSet">Atur slip</button><button class="btn sm" data-act="slipPdf">Unduh semua slip</button><button class="btn sm" data-act="staffNL">Tambah Security/OB</button><button class="btn sm pri" data-act="payPeopleSave">Simpan ke laporan</button></div></div>
+  return `<section class="panel"><div class="panel-h"><h2>Gaji per orang · ${monthLabel(mo)}</h2><div class="row">${saved ? `<span class="chip ok">Tersimpan</span>` : ""}${payPaidChip(mo)}${canFin() ? `<button class="btn sm" data-act="payPaid">Catat gaji ditransfer</button>` : ""}<button class="btn sm" data-act="payPdf">Unduh rekap PDF</button><button class="btn sm" data-act="slipSet">Atur slip</button><button class="btn sm" data-act="slipPdf">Unduh semua slip</button><button class="btn sm" data-act="staffNL">Tambah Security/OB</button><button class="btn sm pri" data-act="payPeopleSave">Simpan ke laporan</button></div></div>
     ${(() => { const nl = Object.entries(S.staff).filter(([, s]) => NL_ROLES.includes(s.role) && !s.username).sort((a, b) => a[1].name.localeCompare(b[1].name)); return nl.length ? `<div class="row small" style="gap:6px;flex-wrap:wrap"><span class="muted">Karyawan tanpa akun:</span>${nl.map(([id, s]) => `<button class="chip" data-act="staffNL" data-id="${id}" style="cursor:pointer">${esc(s.name)} · ${ROLES[s.role]}${s.active === false ? " (nonaktif)" : ""}</button>`).join("")}</div>` : ""; })()}
     <p class="small muted" style="margin:0">Dihitung dari Jadwal shift dan absensi selfie sesuai SOP: toleransi ${tolTelat()} menit per shift, telat diakumulasi sebulan: toleransi = ${tolTelat()} menit × jumlah shift yang masuk; yang dipotong hanya kelebihannya × ${rp(potMenitDefault())}/menit. Alpha dan sakit tanpa izin dipotong per hari (izin &amp; sakit yang disetujui tidak dipotong); telat dipotong per menit dihitung. Klik nama untuk rincian harian.</p>
     ${noSal ? `<div class="alert warn"><div class="grow small"><b>${noSal} staf</b> belum punya gaji pokok. Klik nama → Atur gaji.</div></div>` : ""}
@@ -4181,7 +4212,7 @@ async function savePayPeople() {
   const mo = S.ui.finMonth, rows = payRows(mo), sum = f => rows.reduce((s, r) => s + f(r), 0);
   const people = {}; rows.forEach(r => people[r.id] = {name: r.name, jadwal: r.a.jadwal, hadir: r.a.hadir, alpha: r.a.alpha, sakitTS: r.a.sakitTS, izinTC: r.a.izinTC, izin: r.a.izin, cuti: r.a.cuti, sakit: r.a.sakit, jam: +r.a.jam.toFixed(2), telat: r.a.telat, telatMin: r.a.telatMin, telatHitung: r.a.telatHitung, sp: r.a.sp[0], pokok: r.pk, tunjangan: r.tunj, lemburJam: r.lj, lembur: r.lemb, potAbsen: r.potA, potTelat: r.potT, kasbon: r.kas, bonus: r.bon, potLain: r.pl, ket: r.ket, bersih: r.net});
   const d = {month: mo, n: rows.length, pokok: sum(r => r.pk), tunjangan: sum(r => r.tunj), lembur: sum(r => r.lemb), potLain: sum(r => r.pl), kasbon: sum(r => r.kas), potAbsen: sum(r => r.potA), potTelat: sum(r => r.potT), bonus: sum(r => r.bon), bersih: sum(r => r.net), people, src: "per orang", by: S.me, ts: Date.now()};
-  if (await guard(() => mergeDoc("payroll/" + mo, d, {}))) toast("Gaji " + monthLabel(mo) + " tersimpan: " + rp(d.bersih) + ". Beban gaji di laba-rugi ikut diperbarui.");
+  if (await guard(() => mergeDoc("payroll/" + mo, d, {}))) toast("Gaji " + monthLabel(mo) + " tersimpan: " + rp(d.bersih) + ". Gaji masuk laba-rugi setelah ditransfer (Catat gaji ditransfer).");
 }
 function modalSalary(id) {
   const s = salaryOf(id), st = S.staff[id];
@@ -4480,6 +4511,8 @@ const ACT2 = {
   copyWeek: () => copyWeek(),
   undoCopyWeek: () => undoCopyWeek(),
   payPeopleSave: () => savePayPeople(),
+  payPaid: () => modalPayPaid(),
+  payPaidVoid: async b => { const em = b.dataset.m; if (!em) return; if (await guard(() => mergeDoc("expenses/" + em, {rec: {[b.dataset.id]: {void: true, voidBy: S.me, voidAt: Date.now()}}}, {month: em})) !== false) { closeModal(); toast("Catatan transfer gaji dihapus dari Pengeluaran."); } },
   salEdit: b => modalSalary(b.dataset.id),
   payDetail: b => modalPayDetail(b.dataset.id),
   payPdf: () => payPdf(),
@@ -4503,7 +4536,7 @@ const ACT2 = {
   tgSend: async b => { b.disabled = true; try { const r = await callFn("notify", {action: "send", kind: b.dataset.k}); toast(r.sent ? "Terkirim ke " + r.sent + " penerima." : "Tidak terkirim. Cek penerima."); } catch (e) { toast(e.message); } b.disabled = false; }
 };
 const SUBMIT2 = {
-  salary: submitSalary, invoice: submitInvoice, payInv: submitPayInv, sku: () => submitSku(), pair: () => submitPair(), docPic: submitDocPic, olsMonth: () => submitOlsMonth(),
+  salary: submitSalary, payPaid: submitPayPaid, invoice: submitInvoice, payInv: submitPayInv, sku: () => submitSku(), pair: () => submitPair(), docPic: submitDocPic, olsMonth: () => submitOlsMonth(),
   target: async f => { if (await guard(() => mergeDoc("settings/app", {tgtMonth: num(f.tgtMonth.value), primeMax: Math.min(90, Math.max(20, num(f.primeMax.value) || 48))}, {}))) toast("Target tersimpan."); },
   shiftDefs: async f => {
     const list = []; for (let i = 0; i < 12; i++) { const k = (f["k" + i]?.value || "").trim().toUpperCase(), n = (f["n" + i]?.value || "").trim(), s = f["s" + i]?.value, e = f["e" + i]?.value; if (k && !LEAVE[k] && n && s && e && !list.some(x => x.k === k)) list.push({k, n, s, e}); }
@@ -4949,6 +4982,14 @@ function accMoves(a) {
     const cashAmt = +(c.cashAct ?? c.cashPos) || 0, nonCash = (+(c.qrAct ?? c.qrPos) || 0) + (+c.card || 0);
     if (a.cashIn === "cash" && cashAmt) out.push({date: c.date, amt: cashAmt, src: "Penjualan tunai", note: "Shift " + (c.shift || "-")});
     if (a.cashIn === "qr" && nonCash) out.push({date: c.date, amt: nonCash, src: "Penjualan QR & kartu", note: "Shift " + (c.shift || "-")}); });
+  /* 31 Des 2026: hari tanpa Kas harian memakai pembayaran dari laporan Olsera (CASH ke akun tunai, QRIS/debit/transfer ke akun non-tunai).
+     Sebelumnya penjualan hanya masuk lewat Kas harian, jadi saldo hanya berkurang oleh pengeluaran. */
+  const kasDays = new Set(allCashRecs().map(c => c.date));
+  S.daily.forEach(d => { if (!d.date || d.date < from || kasDays.has(d.date)) return;
+    const pay = d.payments || {}, cashAmt = Object.entries(pay).filter(([k]) => /^(cash|tunai)$/i.test(k)).reduce((t, [, v]) => t + (+v || 0), 0),
+      nonCash = Object.entries(pay).filter(([k]) => !/^(cash|tunai)$/i.test(k)).reduce((t, [, v]) => t + (+v || 0), 0);
+    if (a.cashIn === "cash" && cashAmt) out.push({date: d.date, amt: cashAmt, src: "Penjualan tunai (Olsera)", note: "Laporan harian Olsera"});
+    if (a.cashIn === "qr" && nonCash) out.push({date: d.date, amt: nonCash, src: "Penjualan QRIS & non-tunai (Olsera)", note: Object.keys(pay).filter(k => !/^(cash|tunai)$/i.test(k)).join(", ")}); });
   allExpRecs().forEach(e => { if (e.date < from || !(a.pays || []).includes(e.pay)) return;
     out.push({date: e.date, amt: -(+e.amt || 0), src: e.cat || "Pengeluaran", note: [e.to, e.note].filter(Boolean).join(" · ")}); });
   allBankTx().forEach(t => { if (t.date < from) return;
