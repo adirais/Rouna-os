@@ -1334,7 +1334,7 @@ function viewSales() {
   const day = S.ui.salesDay ? S.sales.find(s => s.date === S.ui.salesDay) : null;
   const recDate = (S.sales.some(s => s.date === S.ui.recDate) && S.ui.recDate) || S.sales.find(s => S.closings.some(c => c.date === s.date))?.date || S.sales[0]?.date || "";
   return `<div class="pagehead"><div><div class="eyebrow">Unggah laporan harian dari Olsera</div><h1>Penjualan</h1></div>
-    <div class="row"><label class="btn pri" for="olsera-file" style="cursor:pointer">Unggah 2 laporan Olsera</label><input id="olsera-file" type="file" accept=".csv,.xlsx,.xls,.pdf" multiple hidden></div></div>
+    <div class="row">${canFin() ? `<button class="btn" data-act="olsProbe">Tes koneksi API Olsera</button>` : ""}<label class="btn pri" for="olsera-file" style="cursor:pointer">Unggah 2 laporan Olsera</label><input id="olsera-file" type="file" accept=".csv,.xlsx,.xls,.pdf" multiple hidden></div></div>
   <div class="alert acc"><div class="grow small"><b>Tiap hari unggah 2 PDF Olsera untuk tanggal kemarin</b> — pilih keduanya sekaligus: <b>1.</b> <i>Laporan Keseluruhan Penjualan</i> (pendapatan, CASH/QRIS, diskon, batal, HPP Olsera) dan <b>2.</b> <i>Penjualan berdasarkan SKU</i> (qty & harga modal semua produk → HPP ROUNA, analitik, cocok stok).</div></div>
   ${olsCompleteness()}
   ${dailyPanel()}
@@ -4511,6 +4511,10 @@ const ACT2 = {
   copyWeek: () => copyWeek(),
   undoCopyWeek: () => undoCopyWeek(),
   payPeopleSave: () => savePayPeople(),
+  olsProbe: async b => { b.disabled = true; toast("Menghubungi Olsera…");
+    try { const r = await callFn("olsera", {action: "probe"}); toast(`Terhubung ke Olsera. Data ${fdate(r.date)}: transaksi ${r.closeorder === 200 ? "terbaca" : "HTTP " + r.closeorder}, laporan ${r.salesdetails === 200 ? "terbaca" : "HTTP " + r.salesdetails}.`); }
+    catch (e) { toast(e.code === "not_configured" ? "App ID dan Secret Olsera belum diisi di Supabase (Edge Functions › Secrets)." : "Gagal terhubung ke Olsera: " + e.message); }
+    finally { b.disabled = false; } },
   payPaid: () => modalPayPaid(),
   payPaidVoid: async b => { const em = b.dataset.m; if (!em) return; if (await guard(() => mergeDoc("expenses/" + em, {rec: {[b.dataset.id]: {void: true, voidBy: S.me, voidAt: Date.now()}}}, {month: em})) !== false) { closeModal(); toast("Catatan transfer gaji dihapus dari Pengeluaran."); } },
   salEdit: b => modalSalary(b.dataset.id),
